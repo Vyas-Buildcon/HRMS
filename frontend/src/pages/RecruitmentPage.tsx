@@ -86,8 +86,8 @@ export const RecruitmentPage: React.FC = () => {
     time: '10:00',
     durationMinutes: 45,
     mode: 'VIDEO' as 'IN_PERSON' | 'VIDEO' | 'PHONE',
-    locationOrLink: 'https://meet.google.com/vetan-hr-interview',
-    interviewer: 'Aditya Kapoor (HR Lead)',
+    locationOrLink: '',
+    interviewer: '',
     notes: 'Please review portfolio and resume before the call.',
   });
 
@@ -96,7 +96,7 @@ export const RecruitmentPage: React.FC = () => {
   const [offerForm, setOfferForm] = useState({
     annualCtc: 1800000,
     designation: '',
-    location: 'Bengaluru HQ (Prestige Tech Park)',
+    location: '',
     joiningDate: new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
     validTill: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
     reportingTo: 'Ananya Mehta (CEO)',
@@ -304,8 +304,8 @@ export const RecruitmentPage: React.FC = () => {
       time: '10:00',
       durationMinutes: 45,
       mode: 'VIDEO',
-      locationOrLink: 'https://meet.google.com/vetan-hr-interview',
-      interviewer: user ? `${user.firstName} ${user.lastName}` : 'Aditya Kapoor (HR Lead)',
+      locationOrLink: '',
+      interviewer: user ? `${user.firstName} ${user.lastName}` : '',
       notes: 'Please review portfolio and resume before the call.',
     });
   };

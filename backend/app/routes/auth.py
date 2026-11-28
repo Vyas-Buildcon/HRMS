@@ -22,34 +22,6 @@ from app.utils.jsutil import iso_from_ms, js_str, now_iso, now_ms, rand_base36, 
 
 router = APIRouter()
 
-DEMO_PASSWORDS = {
-    "superadmin@vetan.ai": "SuperAdmin@12345",
-    "admin1@vetan.ai": "Admin1@12345",
-    "admin2@vetan.ai": "Admin2@12345",
-    "finance@vetan.ai": "Finance@12345",
-    "hr@vetan.ai": "HR@12345",
-    "accounts@vetan.ai": "Accounts@12345",
-    "auditor@vetan.ai": "Auditor@12345",
-    "omkar@vyas.in": "Admin@12345",
-    "manager@vetan.ai": "Manager@12345",
-    "employee@vetan.ai": "Employee@12345",
-    "newhire@vetan.ai": "NewHire@12345",
-}
-
-ROLE_DEMO_EMAILS = {
-    "SUPER_ADMIN": "superadmin@vetan.ai",
-    "ADMIN_1": "admin1@vetan.ai",
-    "ADMIN_2": "admin2@vetan.ai",
-    "FINANCE": "finance@vetan.ai",
-    "HR": "hr@vetan.ai",
-    "ACCOUNTS": "accounts@vetan.ai",
-    "AUDITORS": "auditor@vetan.ai",
-    "ADMIN": "omkar@vyas.in",
-    "MANAGER": "manager@vetan.ai",
-    "EMPLOYEE": "employee@vetan.ai",
-}
-
-
 def _token_response(user: dict, status: int = 200, **user_overrides) -> JSONResponse:
     return JSONResponse(
         {"accessToken": generate_token(user), "tokenType": "bearer", "user": user_payload(user, **user_overrides)},
@@ -76,11 +48,6 @@ async def login(request: Request):
 
     user = db_store.find_user_by_email(email)
     password_valid = compare_password(password, user.get("passwordHash")) if user else False
-
-    if not password_valid and user:
-        if DEMO_PASSWORDS.get(email) and password == DEMO_PASSWORDS[email]:
-            user["passwordHash"] = hash_password(password)
-            password_valid = True
 
     if user and user.get("passwordPending"):
         raise ApiError(403, "Your account is not activated yet. Please use the setup link sent to your email, or ask HR to resend it.")
@@ -267,14 +234,3 @@ async def register_company(request: Request):
 @router.get("/auth/me")
 async def me(user: dict = Depends(require_auth)):
     return {"user": user_payload(user)}
-
-
-@router.post("/auth/switch-role")
-async def switch_role(request: Request):
-    body = await read_body(request)
-    target_role = body.get("targetRole")
-    email = ROLE_DEMO_EMAILS.get(target_role) or "omkar@vyas.in"
-    user = db_store.find_user_by_email(email)
-    if not user:
-        raise ApiError(404, f"Demo user for role {js_str(target_role) if target_role is not None else 'undefined'} not found.")
-    return _token_response(user)

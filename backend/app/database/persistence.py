@@ -9,6 +9,9 @@ MongoDB persistence for the in-memory stores.
   diffed against what was last saved, and only changed documents are written.
   This also catches in-place edits such as `emp["status"] = "X"`.
 - data/hrms_store.json is always written as a local copy and is loaded first.
+- On Vercel (serverless) there is no file and no background saving. Each request is
+  wrapped by `serverless_request`: reload if another instance saved since (tracked by
+  the `_meta` "version" counter), handle the request, then save before responding.
 
 The collection layout and document format match the previous Express server, so
 existing data is picked up unchanged.
@@ -20,11 +23,12 @@ import os
 import random
 import string
 from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
-from pymongo import AsyncMongoClient, DeleteOne, ReplaceOne
+from pymongo import AsyncMongoClient, DeleteOne, ReplaceOne, ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
-from app.config import DATA_FILE
+from app.config import DATA_FILE, ON_VERCEL
 from app.stores.db_store import db_store
 from app.stores.invite_store import password_setup_tokens
 from app.stores.modules_store import modules_store
@@ -119,6 +123,11 @@ _db = None
 _lock = asyncio.Lock()
 _pending: Optional[asyncio.TimerHandle] = None
 _interval_task: Optional[asyncio.Task] = None
+
+# Serverless only
+_version: Optional[int] = None  # `_meta` version the in-memory data matches; None = reload before use
+_loop: Optional[asyncio.AbstractEventLoop] = None  # loop the client / lock were created on
+_request_lock: Optional[asyncio.Lock] = None
 
 
 def _state(name: str) -> _State:
@@ -265,8 +274,9 @@ def _load_from_file() -> bool:
 # --------------------------------------------------------------------------
 
 async def _sync_now() -> None:
-    global _seq_counter
+    global _seq_counter, _version
     if _db is not None:
+        wrote = False
         for b in BINDINGS:
             st = _state(b.name)
             entries = _entries_of(b)
@@ -301,7 +311,15 @@ async def _sync_now() -> None:
 
             if ops:
                 await _db[b.name].bulk_write(ops, ordered=False)
+                wrote = True
             st.snapshot = next_snapshot
+
+        if wrote:
+            # Tell other instances to reload. If someone else saved in between, reload ourselves too.
+            meta = await _db["_meta"].find_one_and_update(
+                {"_id": "version"}, {"$inc": {"n": 1}}, upsert=True, return_document=ReturnDocument.AFTER
+            )
+            _version = meta["n"] if _version is not None and meta["n"] == _version + 1 else None
     else:
         # Keep sequence numbers for new array items even without MongoDB, so file order survives.
         for b in BINDINGS:
@@ -312,7 +330,8 @@ async def _sync_now() -> None:
             for key in (list(reversed(new_keys)) if b.newest_first else new_keys):
                 _seq_counter += 1
                 st.seq[key] = _seq_counter
-    _save_to_file()
+    if not ON_VERCEL:
+        _save_to_file()
 
 
 async def enqueue_sync() -> None:
@@ -349,8 +368,8 @@ async def _interval_loop() -> None:
 # --------------------------------------------------------------------------
 
 async def _load_from_mongo(database) -> None:
-    for b in BINDINGS:
-        docs = await database[b.name].find({}).to_list(None)
+    results = await asyncio.gather(*(database[b.name].find({}).to_list(None) for b in BINDINGS))
+    for b, docs in zip(BINDINGS, results):
         _fill(b, [_from_body(d) for d in docs])
 
 
@@ -379,6 +398,11 @@ async def _ensure_indexes(database) -> None:
 
 def is_connected() -> bool:
     return _db is not None
+
+
+def database():
+    """The connected MongoDB database, or None."""
+    return _db
 
 
 async def connect() -> None:
@@ -432,3 +456,59 @@ async def flush_and_close() -> None:
         await _client.close()
     _client = None
     _db = None
+
+
+# --------------------------------------------------------------------------
+# Serverless (Vercel)
+# --------------------------------------------------------------------------
+
+async def _connect_serverless() -> None:
+    global _client, _db, _version
+    uri = os.environ.get("MONGODB_URI")
+    if not uri:
+        raise RuntimeError("MONGODB_URI must be set in the Vercel project's environment variables.")
+    _client = AsyncMongoClient(uri, serverSelectionTimeoutMS=5000)
+    _db = _client[os.environ.get("MONGODB_DB_NAME") or "zenith_hrms"]
+    _version = None
+    try:
+        await _db["_meta"].insert_one({"_id": "seeded", "at": now_iso()})
+    except DuplicateKeyError:
+        return  # existing data: loaded by the version check in serverless_request
+    except Exception:
+        _db = None
+        raise
+    # First run: the stores hold the seed data, so save it.
+    try:
+        await _sync_now()
+    except Exception:
+        await _db["_meta"].delete_one({"_id": "seeded"})
+        _db = None
+        raise
+    await _ensure_indexes(_db)
+    print("[mongo] First run - seed data saved to MongoDB.")
+
+
+async def serverless_request(handle: Callable[[], Awaitable[Any]]) -> Any:
+    """Run one request on up-to-date data and save its changes before it returns.
+    Requests in one instance run one at a time, since they share the in-memory stores."""
+    global _db, _loop, _request_lock, _version
+    loop = asyncio.get_running_loop()
+    if _request_lock is None or _loop is not loop:
+        # First request, or the runtime switched event loops: the old client can't be reused.
+        _loop, _request_lock, _db = loop, asyncio.Lock(), None
+
+    async with _request_lock:
+        try:
+            if _db is None:
+                await _connect_serverless()
+            meta = await _db["_meta"].find_one({"_id": "version"})
+            current = (meta or {}).get("n", 0)
+            if current != _version:
+                await _load_from_mongo(_db)
+                _version = current
+            response = await handle()
+            await _sync_now()
+            return response
+        except Exception:
+            _version = None  # memory may no longer match MongoDB
+            raise

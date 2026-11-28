@@ -307,19 +307,19 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-semibold">Contact Person</span>
                 <p className="text-xs font-bold text-slate-900 mt-0.5">
-                  {employee.emergencyContact?.name || 'Vikram Verma'}
+                  {employee.emergencyContact?.name || 'Not provided'}
                 </p>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-semibold">Relationship</span>
                 <p className="text-xs font-bold text-slate-900 mt-0.5">
-                  {employee.emergencyContact?.relationship || 'Spouse / Family'}
+                  {employee.emergencyContact?.relationship || 'Not provided'}
                 </p>
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 uppercase font-semibold">Emergency Phone</span>
                 <p className="text-xs font-bold text-slate-900 mt-0.5 font-mono">
-                  {employee.emergencyContact?.phone || '+91 98452 99999'}
+                  {employee.emergencyContact?.phone || 'Not provided'}
                 </p>
               </div>
             </div>

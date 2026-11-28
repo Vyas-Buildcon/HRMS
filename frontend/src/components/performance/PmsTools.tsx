@@ -26,17 +26,10 @@ const COLUMNS: Record<Mode, { key: string; header: string; aliases: string[] }[]
   ],
 };
 
+// One blank row so the downloaded template has the column headers.
 const SAMPLE: Record<Mode, Record<string, unknown>[]> = {
-  goals: [
-    { employeeCode: 'EMP001', kra: 'Business growth', kpi: 'Gross sales', unit: '₹ Cr', direction: 'Higher', weight: 40, target: 500 },
-    { employeeCode: 'EMP001', kra: 'Service', kpi: 'Complaints', unit: 'Count', direction: 'Lower', weight: 30, target: 4 },
-    { employeeCode: 'EMP001', kra: 'Distribution', kpi: 'New active distributors', unit: 'Count', direction: 'Higher', weight: 20, target: 10 },
-    { employeeCode: 'EMP001', kra: 'Compliance (mandatory)', kpi: 'Mandatory training completion', unit: '%', direction: 'Higher', weight: 10, target: 100 },
-  ],
-  actuals: [
-    { employeeCode: 'EMP001', kpi: 'Gross sales', actual: 540 },
-    { employeeCode: 'EMP001', kpi: 'Complaints', actual: 2 },
-  ],
+  goals: [Object.fromEntries(COLUMNS.goals.map((c) => [c.key, '']))],
+  actuals: [Object.fromEntries(COLUMNS.actuals.map((c) => [c.key, '']))],
 };
 
 /** Reads the first sheet; header names are matched loosely so HR's own sheets work. */

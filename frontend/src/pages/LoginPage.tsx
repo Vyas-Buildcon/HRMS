@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Role } from '../types/auth';
-import { ShieldCheck, UserCheck, KeyRound, Sparkles, Building2 } from 'lucide-react';
+import { Building2 } from 'lucide-react';
 import { VetanLogo } from '../components/common/anusyuti_logo';
 
 interface LoginPageProps {
@@ -12,8 +11,8 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSignup, onNavigateToRegisterCompany }) => {
   const { login } = useAuth();
-  const [email, setEmail] = useState('omkar@vyas.in');
-  const [password, setPassword] = useState('Admin@12345');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -31,65 +30,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
       setLoading(false);
     }
   };
-
-  const quickLogins = [
-    {
-      role: 'SUPER_ADMIN' as Role,
-      title: 'Super Admin',
-      email: 'superadmin@vetan.ai',
-      pass: 'SuperAdmin@12345',
-      desc: 'Full RW: Code, tax rules, global masters, immutable retention & audit',
-      color: 'border-purple-300 bg-purple-50/70 hover:border-purple-500',
-    },
-    {
-      role: 'ADMIN_1' as Role,
-      title: 'Admin 1',
-      email: 'admin1@vetan.ai',
-      pass: 'Admin1@12345',
-      desc: 'Operations & HR Admin: RW on Core HR, Loans, Asset, Leaves, Payroll',
-      color: 'border-indigo-300 bg-indigo-50/70 hover:border-indigo-500',
-    },
-    {
-      role: 'ADMIN_2' as Role,
-      title: 'Admin 2',
-      email: 'admin2@vetan.ai',
-      pass: 'Admin2@12345',
-      desc: 'Day-to-day Asset issue/return, Attendance, Leave, Ticketing',
-      color: 'border-violet-300 bg-violet-50/70 hover:border-violet-500',
-    },
-    {
-      role: 'FINANCE' as Role,
-      title: 'Finance',
-      email: 'finance@vetan.ai',
-      pass: 'Finance@12345',
-      desc: 'Payroll processing, Loan/Adv approval, Insurance premiums, Exit F&F',
-      color: 'border-emerald-300 bg-emerald-50/70 hover:border-emerald-500',
-    },
-    {
-      role: 'HR' as Role,
-      title: 'HR',
-      email: 'hr@vetan.ai',
-      pass: 'HR@12345',
-      desc: 'Employee Master owner, Onboarding verification, POSH, Performance',
-      color: 'border-teal-300 bg-teal-50/70 hover:border-teal-500',
-    },
-    {
-      role: 'ACCOUNTS' as Role,
-      title: 'Accounts',
-      email: 'accounts@vetan.ai',
-      pass: 'Accounts@12345',
-      desc: 'Ledger/GL owner, JV posting, Loans recovery & payout posting',
-      color: 'border-amber-300 bg-amber-50/70 hover:border-amber-500',
-    },
-    {
-      role: 'AUDITORS' as Role,
-      title: 'Auditors',
-      email: 'auditor@vetan.ai',
-      pass: 'Auditor@12345',
-      desc: 'Read-Only compliance & statutory auditing across all 18 modules',
-      color: 'border-rose-300 bg-rose-50/70 hover:border-rose-500',
-    },
-  ];
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col justify-center py-12 sm:px-6 lg:px-8 font-sans">
@@ -153,54 +93,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
               </button>
             </div>
           </form>
-
-          {/* Quick Demo Role Selection Dropdown */}
-          <div className="mt-8 pt-6 border-t border-slate-200 space-y-3">
-            <div className="flex items-center justify-between">
-              <label htmlFor="role-select-dropdown" className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                <UserCheck className="w-3.5 h-3.5 text-[#039583]" />
-                Select Role to Test
-              </label>
-              <span className="text-[11px] text-slate-400 font-mono">RBAC Test Suite</span>
-            </div>
-
-            <select
-              id="role-select-dropdown"
-              value={quickLogins.find((item) => item.email === email)?.role || ''}
-              onChange={(e) => {
-                const selected = quickLogins.find((item) => item.role === e.target.value);
-                if (selected) {
-                  setEmail(selected.email);
-                  setPassword(selected.pass);
-                }
-              }}
-              className="w-full bg-slate-50 border border-slate-300 text-slate-900 text-xs font-bold rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-slate-900 cursor-pointer shadow-xs"
-            >
-              <option value="" disabled>-- Choose a Role from Access Matrix --</option>
-              {quickLogins.map((item) => (
-                <option key={item.role} value={item.role}>
-                  {item.title} ({item.email})
-                </option>
-              ))}
-            </select>
-
-            {/* Selected Role Scope Card */}
-            {(() => {
-              const activeItem = quickLogins.find((item) => item.email === email);
-              if (!activeItem) return null;
-              return (
-                <div className={`p-3 rounded-xl border text-xs space-y-1 ${activeItem.color}`}>
-                  <div className="flex items-center justify-between font-bold text-slate-900">
-                    <span>{activeItem.title} Scope</span>
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-slate-200">
-                      {activeItem.role}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-600 leading-snug">{activeItem.desc}</p>
-                </div>
-              );
-            })()}
-          </div>
 
           <div className="mt-6 text-center space-y-2">
             <div>

@@ -2,6 +2,7 @@ from app import config  # noqa: F401  - loads .env before anything reads os.envi
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,9 +11,10 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import CORS_ORIGINS, FRONTEND_DIST, PORT, is_production
+from app.config import CORS_ORIGINS, FRONTEND_DIST, ON_VERCEL, PORT, is_production
 from app.database import persistence
 from app.errors import ApiError
+from app.services import uploads
 from app.routes import (
     attendance,
     auth,
@@ -37,6 +39,11 @@ from app.routes import (
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if ON_VERCEL:
+        # Serverless: MongoDB is connected per request (persist middleware below);
+        # the reminder loop is replaced by a Vercel Cron call (vercel.json).
+        yield
+        return
     await persistence.connect()
     # Performance reminders; does nothing until HR switches them on
     reminders = asyncio.get_running_loop().create_task(performance_ops.reminder_loop())
@@ -89,6 +96,10 @@ async def unhandled_error_handler(_: Request, exc: Exception):
 @app.middleware("http")
 async def persist_after_writes(request: Request, call_next):
     """Save changes to MongoDB / the JSON file shortly after every API write request."""
+    if ON_VERCEL:
+        if request.url.path.startswith(("/api", "/uploads")):
+            return await persistence.serverless_request(lambda: call_next(request))
+        return await call_next(request)
     response = await call_next(request)
     if request.url.path.startswith("/api") and request.method not in ("GET", "HEAD", "OPTIONS"):
         persistence.schedule_sync()
@@ -108,7 +119,15 @@ async def api_not_found(path: str):
 
 
 # Public static files: ONLY organisation logos (never employee documents)
-app.mount("/uploads/logos", StaticFiles(directory=common.LOGOS_DIR), name="logos")
+if ON_VERCEL:
+    @app.get("/uploads/logos/{name}", include_in_schema=False)
+    async def org_logo(name: str):
+        response = await uploads.file_response(common.LOGOS_DIR, name, inline=True) if name == Path(name).name else None
+        if response is None:
+            raise ApiError(404, "Logo not found.")
+        return response
+else:
+    app.mount("/uploads/logos", StaticFiles(directory=common.LOGOS_DIR), name="logos")
 
 
 # Built frontend (frontend/dist). Only served when it exists, e.g. in production;

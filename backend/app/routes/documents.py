@@ -3,11 +3,12 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import DOCUMENTS_DIR, audit, format_bytes, read_body, read_fields_and_files, save_upload
+from app.services import uploads
 from app.stores.db_store import db_store
 from app.utils.jsutil import now_iso, now_ms, truthy
 
@@ -175,9 +176,9 @@ async def download_document(doc_id: str, _: dict = Depends(require_auth)):
 
     stored = doc.get("storedFileName")
     if stored:
-        physical = DOCUMENTS_DIR / stored
-        if physical.is_file():
-            return FileResponse(physical, filename=doc.get("fileName"))
+        response = await uploads.file_response(DOCUMENTS_DIR, stored, doc.get("fileName"))
+        if response is not None:
+            return response
 
     content = (
         "%PDF-1.4\n% Vyas HRMS Enterprise Compliance Document Vault\n"

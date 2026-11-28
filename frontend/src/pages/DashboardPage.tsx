@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { onboardingQueueService } from '../services/onboardingQueueService';
 import { documentService } from '../services/documentService';
 import { modulesService } from '../services/modulesService';
+import { employeeService } from '../services/employeeService';
+import { attendanceService } from '../services/attendanceService';
 
 import { Role } from '../types/auth';
 
@@ -49,14 +51,18 @@ interface OperationalQueueItem {
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) => {
+  // Not yet loaded from the API; shown as an empty list until a team endpoint exists.
+  const teamRoster: { name: string; role: string; status: string; overtime: string }[] = [];
+  const costCenters: { dept: string; amount: string; pct: number; color: string }[] = [];
+  const payrollRuns: { month: string; count: number; gross: string; ded: string; net: string; status: string }[] = [];
   const { user } = useAuth();
 
   const role: Role = user?.role || 'EMPLOYEE';
 
   // Real-time Employee Attendance state with dynamic overtime computation!
-  const [isCheckedIn, setIsCheckedIn] = useState(true);
-  const [checkInTime, setCheckInTime] = useState('08:45 AM');
-  const [workedMinutes, setWorkedMinutes] = useState(570); // 9h 30m
+  const [isCheckedIn, setIsCheckedIn] = useState(false);
+  const [checkInTime, setCheckInTime] = useState('--:--');
+  const [workedMinutes, setWorkedMinutes] = useState(0);
 
   // Upcoming Holiday state dynamically populated from company holiday schedule
   const [upcomingHoliday, setUpcomingHoliday] = useState<{
@@ -64,12 +70,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
     date: string;
     dayOfWeek?: string;
     type?: string;
-  }>({
-    name: 'Dussehra (Vijayadashami / Dasara)',
-    date: '2026-10-20',
-    dayOfWeek: 'Tuesday',
-    type: 'MANDATORY',
-  });
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -78,7 +79,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       .then((res) => {
         if (cancelled || !res.holidays || res.holidays.length === 0) return;
         const today = new Date().toISOString().split('T')[0];
-        const next = res.holidays.find((h) => h.date >= today) || res.holidays[0];
+        const next = res.holidays.find((h) => h.date >= today);
         if (next) {
           setUpcomingHoliday(next);
         }
@@ -93,10 +94,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
   const [operationalQueue, setOperationalQueue] = useState<OperationalQueueItem[]>([]);
   const [queueFilter, setQueueFilter] = useState<'ALL' | 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE' | 'EXPENSES'>('ALL');
   const [hrStats, setHrStats] = useState({
-    headcount: 148,
-    pendingOnboarding: 1,
-    pendingDocuments: 2,
-    pendingLeaves: 3,
+    headcount: 0,
+    active: 0,
+    probation: 0,
+    presentToday: 0,
+    assets: 0,
+    pendingExpenses: 0,
+    openTickets: 0,
+    pendingOnboarding: 0,
+    pendingDocuments: 0,
+    pendingLeaves: 0,
   });
   const [isQueueLoading, setIsQueueLoading] = useState(false);
 
@@ -107,11 +114,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
     const loadHRData = async () => {
       setIsQueueLoading(true);
       try {
-        const [onbRes, docRes, leaveRes, expRes] = await Promise.allSettled([
+        const [onbRes, docRes, leaveRes, expRes, empRes, attRes, assetRes, ticketRes] = await Promise.allSettled([
           onboardingQueueService.getQueue(),
           documentService.getDocuments({ status: 'PENDING' }),
           modulesService.getLeaveRequests({ status: 'PENDING' }),
           modulesService.getExpenses({ status: 'PENDING' }),
+          employeeService.getEmployees(),
+          attendanceService.getAttendance({ date: new Date().toISOString().split('T')[0] }),
+          modulesService.getAssets(),
+          modulesService.getHrRequests('OPEN'),
         ]);
 
         const items: OperationalQueueItem[] = [];
@@ -193,17 +204,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
         }
 
         if (!cancelled) {
+          const employees = empRes.status === 'fulfilled' ? empRes.value.employees || [] : [];
           setOperationalQueue(items);
           setHrStats({
-            headcount: 148,
+            headcount: employees.length,
+            active: employees.filter((e) => e.status === 'ACTIVE' || e.status === 'PERMANENT').length,
+            probation: employees.filter((e) => e.status === 'PROBATION').length,
+            presentToday: attRes.status === 'fulfilled' ? attRes.value.stats?.todayPresent || 0 : 0,
+            assets: assetRes.status === 'fulfilled' ? assetRes.value.assets?.length || 0 : 0,
+            pendingExpenses: expRes.status === 'fulfilled' ? expRes.value.claims?.length || 0 : 0,
+            openTickets: ticketRes.status === 'fulfilled' ? ticketRes.value.requests?.length || 0 : 0,
             pendingOnboarding:
               onbRes.status === 'fulfilled'
                 ? onbRes.value.stats?.submitted ||
                   onbRes.value.submissions?.filter((s) => s.status === 'SUBMITTED').length ||
-                  1
-                : 1,
-            pendingDocuments: docRes.status === 'fulfilled' ? docRes.value.documents?.length || 2 : 2,
-            pendingLeaves: leaveRes.status === 'fulfilled' ? leaveRes.value.requests?.length || 3 : 3,
+                  0
+                : 0,
+            pendingDocuments: docRes.status === 'fulfilled' ? docRes.value.documents?.length || 0 : 0,
+            pendingLeaves: leaveRes.status === 'fulfilled' ? leaveRes.value.requests?.length || 0 : 0,
           });
         }
       } catch (err) {
@@ -218,6 +236,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       cancelled = true;
     };
   }, [role]);
+
+  const attendancePct = hrStats.headcount ? `${((hrStats.presentToday / hrStats.headcount) * 100).toFixed(1)}%` : '—';
+  const onLeaveToday = Math.max(0, hrStats.headcount - hrStats.presentToday);
 
   const expectedMinutes = 480; // 8h
 
@@ -406,11 +427,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Total Employees</span>
                 <Users className="w-4 h-4 text-slate-400" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">148</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.headcount}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>142 Active</span>
+                <span>{hrStats.active} Active</span>
                 <span className="text-slate-300">·</span>
-                <span>6 Probation</span>
+                <span>{hrStats.probation} Probation</span>
               </div>
             </div>
 
@@ -422,11 +443,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Today's Attendance</span>
                 <Clock className="w-4 h-4 text-slate-400" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">94.2%</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{attendancePct}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-slate-500 font-medium">
-                <span>134 Present</span>
+                <span>{hrStats.presentToday} Present</span>
                 <span className="text-slate-300">·</span>
-                <span>8 On Leave</span>
+                <span>{onLeaveToday} Not In</span>
               </div>
             </div>
 
@@ -478,7 +499,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Core HR Directory</span>
                 <Users className="w-4 h-4 text-indigo-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">148</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.headcount}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-indigo-600 font-medium">
                 <span>Read & Write Access</span>
               </div>
@@ -506,7 +527,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Asset Inventory</span>
                 <Laptop className="w-4 h-4 text-emerald-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">218</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.assets}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
                 <span>Hardware & Software Allocation</span>
               </div>
@@ -520,7 +541,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Pending Approvals</span>
                 <CalendarCheck className="w-4 h-4 text-blue-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">11</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.pendingLeaves + hrStats.pendingExpenses}</p>
               <p className="text-[11px] text-slate-500 mt-2">Leaves, Claims & Advances</p>
             </div>
           </div>
@@ -543,7 +564,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Asset Issue / Return</span>
                 <Laptop className="w-4 h-4 text-violet-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">218</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.assets}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-violet-600 font-medium">
                 <span>Day-to-day Issue & Returns</span>
               </div>
@@ -557,7 +578,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Ticketing Service Desk</span>
                 <AlertTriangle className="w-4 h-4 text-blue-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">8</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.openTickets}</p>
               <p className="text-[11px] text-slate-500 mt-2">Open facility & support tickets</p>
             </div>
 
@@ -569,8 +590,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Today's Attendance</span>
                 <Clock className="w-4 h-4 text-emerald-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">94.2%</p>
-              <p className="text-[11px] text-slate-500 mt-2">134 Present · Shift active</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{attendancePct}</p>
+              <p className="text-[11px] text-slate-500 mt-2">{hrStats.presentToday} Present today</p>
             </div>
 
             <div
@@ -731,11 +752,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                6
+                {teamRoster.length}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
-                Platform Engineering Team
+                Direct reports
               </p>
             </div>
 
@@ -751,11 +772,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-emerald-600 mt-2 font-mono tabular-nums">
-                100%
+                {attendancePct}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
-                6 Present on site / remote
+                {hrStats.presentToday} Present on site / remote
               </p>
             </div>
 
@@ -771,7 +792,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-amber-600 mt-2 font-mono tabular-nums">
-                2
+                {hrStats.pendingLeaves}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
@@ -815,26 +836,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <div className="space-y-2">
-                {[
-                  {
-                    name: 'Rohan Verma',
-                    role: 'Senior Frontend Engineer',
-                    status: 'Checked In (08:45 AM)',
-                    overtime: 'None today',
-                  },
-                  {
-                    name: 'Sneha Patel',
-                    role: 'Product Designer',
-                    status: 'Onboarding in progress',
-                    overtime: 'None',
-                  },
-                  {
-                    name: 'Vikramaditya Rao',
-                    role: 'DevOps Specialist',
-                    status: 'Checked In (09:02 AM)',
-                    overtime: 'None today',
-                  },
-                ].map((member, i) => (
+                {teamRoster.length === 0 && (
+                  <p className="text-xs text-slate-500">No team members yet.</p>
+                )}
+                {teamRoster.map((member, i) => (
                   <div
                     key={i}
                     onClick={() => onNavigateTab('attendance')}
@@ -899,10 +904,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <Landmark className="w-4 h-4 text-[#023b77]" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                ₹34,80,000
+                —
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>148 Employees</span>
+                <span>{hrStats.headcount} Employees</span>
                 <span className="text-slate-300">·</span>
                 <span>Net Disbursed</span>
               </div>
@@ -917,10 +922,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <Receipt className="w-4 h-4 text-amber-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                ₹48,250
+                —
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 font-medium">
-                <span>9 Claims Awaiting Finance Review</span>
+                <span>{hrStats.pendingExpenses} Claims Awaiting Finance Review</span>
               </div>
             </div>
 
@@ -933,12 +938,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <FileSpreadsheet className="w-4 h-4 text-indigo-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                ₹4,12,600
+                —
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-indigo-600 font-medium">
-                <span>Challan 281 Reconciled</span>
-                <span className="text-slate-300">·</span>
-                <span>Q4 Ready</span>
+                <span>Form 24Q</span>
               </div>
             </div>
 
@@ -951,10 +954,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <ShieldCheck className="w-4 h-4 text-emerald-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                ₹2,88,400
+                —
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>100% On-Time Compliance</span>
+                <span>EPF & ESI</span>
               </div>
             </div>
           </div>
@@ -1025,17 +1028,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                   <h3 className="text-sm font-bold text-slate-900">Department Payroll Cost Centers</h3>
                   <p className="text-xs text-slate-500">Monthly compensation expenditure distribution</p>
                 </div>
-                <span className="text-xs font-bold font-mono text-[#023b77]">₹34,80,000 / mo</span>
+                <span className="text-xs font-bold font-mono text-[#023b77]">— / mo</span>
               </div>
 
               <div className="space-y-3 pt-2">
-                {[
-                  { dept: 'Engineering & Technology', amount: '₹18,40,000', pct: 53, color: 'bg-indigo-600' },
-                  { dept: 'Sales & Client Growth', amount: '₹7,80,000', pct: 22, color: 'bg-emerald-600' },
-                  { dept: 'Finance & Accounts', amount: '₹3,20,000', pct: 9, color: 'bg-[#023b77]' },
-                  { dept: 'Operations & Human Resources', amount: '₹3,10,000', pct: 9, color: 'bg-amber-600' },
-                  { dept: 'Executive & Strategic Advisory', amount: '₹2,30,000', pct: 7, color: 'bg-purple-600' },
-                ].map((item) => (
+                {costCenters.length === 0 && <p className="text-xs text-slate-500">No payroll data yet.</p>}
+                {costCenters.map((item) => (
                   <div key={item.dept} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-700">{item.dept}</span>
@@ -1157,12 +1155,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
-                  {[
-                    { month: 'February 2026', count: 148, gross: '₹38,92,600', ded: '₹4,12,600', net: '₹34,80,000', status: 'Disbursed' },
-                    { month: 'January 2026', count: 146, gross: '₹38,24,000', ded: '₹4,04,000', net: '₹34,20,000', status: 'Disbursed' },
-                    { month: 'December 2025', count: 142, gross: '₹37,56,000', ded: '₹3,96,000', net: '₹33,60,000', status: 'Disbursed' },
-                    { month: 'November 2025', count: 140, gross: '₹37,00,000', ded: '₹3,90,000', net: '₹33,10,000', status: 'Disbursed' },
-                  ].map((run, i) => (
+                  {payrollRuns.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-4 px-4 font-sans text-slate-500">No payroll runs yet.</td>
+                    </tr>
+                  )}
+                  {payrollRuns.map((run, i) => (
                     <tr key={i} className="hover:bg-slate-50/50">
                       <td className="py-3.5 px-4 font-sans font-bold text-slate-900">{run.month}</td>
                       <td className="py-3.5 px-4 text-slate-600">{run.count} Employees</td>
@@ -1220,7 +1218,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Loan Recovery Ledger</span>
                 <Receipt className="w-4 h-4 text-amber-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">₹1,24,500</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">—</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 font-medium">
                 <span>Active Advances & Recoveries</span>
               </div>
@@ -1234,7 +1232,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Asset Register (Read)</span>
                 <Laptop className="w-4 h-4 text-indigo-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">₹42,80,000</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">—</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-indigo-600 font-medium">
                 <span>Asset Valuation & Depreciation</span>
               </div>
@@ -1543,10 +1541,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
               </div>
 
-              <p className="text-lg font-bold text-slate-900 mt-2 truncate" title={upcomingHoliday.name}>
-                {upcomingHoliday.name}
+              <p className="text-lg font-bold text-slate-900 mt-2 truncate" title={upcomingHoliday?.name}>
+                {upcomingHoliday?.name || 'None scheduled'}
               </p>
 
+              {upcomingHoliday && (
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-slate-500">
                 <span>
                   {upcomingHoliday.dayOfWeek ? `${upcomingHoliday.dayOfWeek}, ` : ''}
@@ -1555,6 +1554,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                   {upcomingHoliday.type === 'MANDATORY' ? 'Mandatory' : 'Restricted'}
                 </span>
               </div>
+              )}
             </div>
           </div>
         </div>

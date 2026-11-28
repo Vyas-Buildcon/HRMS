@@ -25,49 +25,11 @@ COMPLIANCE_KRA = "Compliance (mandatory)"
 COMPLIANCE_MIN_WEIGHT = 10
 
 # Sheet 5_Sample_KPIs: (department, KRA, KPI, unit, direction)
-SAMPLE_KPIS = [
-    ("Sales", "Business growth", "Gross sales", "₹ Cr", "HIGHER"),
-    ("Sales", "Business growth", "Net sales (sales – redemptions)", "₹ Cr", "HIGHER"),
-    ("Sales", "Business growth", "New SIP registrations", "₹ Cr", "HIGHER"),
-    ("Sales", "Distribution", "New active distributors", "Count", "HIGHER"),
-    ("Fund Management", "Fund performance", "Return vs benchmark", "%", "HIGHER"),
-    ("Fund Management", "Risk", "Investment limit breaches", "Count", "LOWER"),
-    ("Research", "Research quality", "Correct recommendations", "%", "HIGHER"),
-    ("Operations", "Accuracy", "NAV errors", "Count", "LOWER"),
-    ("Operations", "Timeliness", "NAV declared on time", "%", "HIGHER"),
-    ("Investor Services", "Service", "Complaint resolution time", "Days", "LOWER"),
-    ("Compliance", "Regulatory", "Filings on time", "%", "HIGHER"),
-    ("Finance", "Control", "Days to close monthly books", "Days", "LOWER"),
-    ("HR", "Retention", "Attrition", "%", "LOWER"),
-    ("IT", "Systems", "System uptime", "%", "HIGHER"),
-    ("All", COMPLIANCE_KRA, "Mandatory training completion", "%", "HIGHER"),
-]
+SAMPLE_KPIS = []
 
-SAMPLE_COMPETENCIES = [
-    ("Integrity & Compliance", "ALL"),
-    ("Customer Focus", "ALL"),
-    ("Ownership & Delivery", "ALL"),
-    ("Teamwork & Communication", "ALL"),
-    ("Job Knowledge", "ALL"),
-    ("People Management", "MANAGERS"),
-]
+SAMPLE_COMPETENCIES = []
 
-# Draft 360° questions (2 per competency). The brief asks for 12 but does not list them;
-# HR can replace them under Setup.
-SAMPLE_QUESTIONS_360 = [
-    ("Integrity & Compliance", "Acts with honesty and integrity, even when it is inconvenient."),
-    ("Integrity & Compliance", "Follows policies, regulations and internal controls without needing reminders."),
-    ("Customer Focus", "Understands what internal or external customers need and responds to it."),
-    ("Customer Focus", "Resolves customer issues promptly and follows them through to closure."),
-    ("Ownership & Delivery", "Takes ownership of their work and delivers on commitments on time."),
-    ("Ownership & Delivery", "Raises problems early and proposes solutions instead of waiting to be told."),
-    ("Teamwork & Communication", "Works well with colleagues across teams and shares information openly."),
-    ("Teamwork & Communication", "Communicates clearly and listens to other people's views."),
-    ("Job Knowledge", "Has the knowledge and skills needed to do their job well."),
-    ("Job Knowledge", "Keeps their knowledge up to date and uses it to improve results."),
-    ("People Management", "Gives their team clear direction and regular, useful feedback."),
-    ("People Management", "Develops team members and treats everyone fairly."),
-]
+SAMPLE_QUESTIONS_360 = []
 
 # Check-in periods (sheet 3_Workflow steps 5-6); key -> cycle phase key
 CHECKIN_PERIODS = [

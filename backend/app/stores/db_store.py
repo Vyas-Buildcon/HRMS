@@ -6,11 +6,10 @@ from the seed file, then replaced by data from MongoDB / data/hrms_store.json at
 (see app.database.persistence).
 """
 
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-
-import bcrypt
 
 from app.stores.seed import seed_container
 from app.utils.geofence import distance_from_office, is_valid_fix, is_within_office
@@ -41,23 +40,23 @@ def set_or_drop(doc: dict, key: str, value) -> None:
         doc[key] = value
 
 
-def _demo_hash(plain: str) -> str:
-    return bcrypt.hashpw(plain.encode("utf-8"), bcrypt.gensalt(10)).decode("utf-8")
+def _bootstrap_accounts() -> dict:
+    """Initial logins configured in the environment (backend/.env), keyed by e-mail.
 
-
-DEMO_ACCOUNTS = {
-    "superadmin@vetan.ai": {"role": "SUPER_ADMIN", "firstName": "Vikramaditya", "lastName": "Rao", "pass": "SuperAdmin@12345", "empCode": "RHA-000", "dept": "Executive Office", "desig": "Super Administrator"},
-    "admin1@vetan.ai": {"role": "ADMIN_1", "firstName": "Rajesh", "lastName": "Singhania", "pass": "Admin1@12345", "empCode": "RHA-001", "dept": "Operations & Governance", "desig": "Admin Level 1 Controller"},
-    "admin2@vetan.ai": {"role": "ADMIN_2", "firstName": "Deepika", "lastName": "Sharma", "pass": "Admin2@12345", "empCode": "RHA-002", "dept": "Facility & Assets", "desig": "Admin Level 2 Manager"},
-    "finance@vetan.ai": {"role": "FINANCE", "firstName": "Priya", "lastName": "Sharma", "pass": "Finance@12345", "empCode": "RHA-020", "dept": "Finance & Accounts", "desig": "Finance & Payroll Controller"},
-    "hr@vetan.ai": {"role": "HR", "firstName": "Aditya", "lastName": "Kapoor", "pass": "HR@12345", "empCode": "RHA-008", "dept": "People Operations & HR", "desig": "Senior HR Operations Lead"},
-    "accounts@vetan.ai": {"role": "ACCOUNTS", "firstName": "Neha", "lastName": "Deshmukh", "pass": "Accounts@12345", "empCode": "RHA-030", "dept": "Finance & Compliance", "desig": "Senior Accounts Officer"},
-    "auditor@vetan.ai": {"role": "AUDITORS", "firstName": "Tanvi", "lastName": "Agarwal", "pass": "Auditor@12345", "empCode": "RHA-040", "dept": "Legal & Governance", "desig": "Statutory Compliance Auditor"},
-    "omkar@vyas.in": {"role": "ADMIN", "firstName": "Omkar", "lastName": "Despande", "pass": "Admin@12345", "empCode": "RHA-001", "dept": "Executive Board", "desig": "Chief Executive Officer"},
-    "manager@vetan.ai": {"role": "MANAGER", "firstName": "Arjun", "lastName": "Khanna", "pass": "Manager@12345", "empCode": "RHA-012", "dept": "Engineering & Technology", "desig": "Engineering Manager"},
-    "employee@vetan.ai": {"role": "EMPLOYEE", "firstName": "Rohan", "lastName": "Verma", "pass": "Employee@12345", "empCode": "RHA-101", "dept": "Engineering & Technology", "desig": "Senior Software Engineer"},
-    "newhire@vetan.ai": {"role": "EMPLOYEE", "firstName": "Ishita", "lastName": "Iyer", "pass": "NewHire@12345", "empCode": "RHA-201", "dept": "Product & Design", "desig": "Product Designer"},
-}
+    Each one is created the first time it signs in, if no user with that e-mail exists yet.
+    """
+    specs = [
+        ("SUPERADMIN", "ADMIN", "Super", "Admin", "Administration", "Administrator", "EMP-001"),
+        ("HR", "HR", "HR", "Admin", "Human Resources", "HR Manager", "EMP-002"),
+    ]
+    out = {}
+    for prefix, role, first, last, dept, desig, code in specs:
+        email = (os.environ.get(f"{prefix}_EMAIL") or "").strip().lower()
+        password = os.environ.get(f"{prefix}_PASSWORD") or ""
+        if email and password:
+            out[email] = {"key": prefix.lower(), "role": role, "pass": password, "firstName": first, "lastName": last,
+                          "dept": dept, "desig": desig, "empCode": code}
+    return out
 
 
 class DbStore:
@@ -86,36 +85,52 @@ class DbStore:
             if u.get("email") and u["email"].strip().lower() == clean:
                 return u
 
-        # Auto-provision demo accounts if missing from store/MongoDB
-        org_id = next(iter(self.organizations), None) or "org_zenith_hq"
-        cfg = DEMO_ACCOUNTS.get(clean)
-        if not cfg:
-            return None
+        cfg = _bootstrap_accounts().get(clean)
+        return self._provision_bootstrap_user(clean, cfg) if cfg else None
 
-        role = cfg["role"]
-        user_id = f"usr_{role.lower()}_auto"
-        emp_id = f"emp_{role.lower()}_auto"
-        not_new_hire = role != "EMPLOYEE" or clean != "newhire@vetan.ai"
+    def _default_org_id(self) -> str:
+        org_id = next(iter(self.organizations), None)
+        if org_id:
+            return org_id
+        org_id = "org_default"
+        self.organizations[org_id] = {
+            "_id": org_id,
+            "name": os.environ.get("ORG_NAME") or "My Organisation",
+            "code": "ORG",
+            "domain": "",
+            "address": {"street": "", "city": "", "state": "", "country": "", "zipCode": ""},
+            "contactEmail": "",
+            "phone": "",
+            "taxIdentificationNumber": "",
+            "createdAt": now_iso(),
+        }
+        return org_id
+
+    def _provision_bootstrap_user(self, email: str, cfg: dict) -> dict:
+        import bcrypt
+
+        org_id = self._default_org_id()
+        user_id, emp_id = f"usr_{cfg['key']}", f"emp_{cfg['key']}"
         now = now_iso()
-        new_user = {
+        user = {
             "_id": user_id,
-            "email": clean,
-            "passwordHash": _demo_hash(cfg["pass"]),
+            "email": email,
+            "passwordHash": bcrypt.hashpw(cfg["pass"].encode("utf-8"), bcrypt.gensalt(10)).decode("utf-8"),
             "firstName": cfg["firstName"],
             "lastName": cfg["lastName"],
-            "role": role,
+            "role": cfg["role"],
             "organizationId": org_id,
             "employeeId": emp_id,
-            "onboardingCompleted": not_new_hire,
-            "onboardingStep": 9 if not_new_hire else 1,
-            "orgSetupCompleted": True,
-            "orgSetupStep": 4,
+            "onboardingCompleted": True,
+            "onboardingStep": 9,
+            # The admin fills in the company profile on first sign-in.
+            "orgSetupCompleted": cfg["role"] != "ADMIN",
+            "orgSetupStep": 1 if cfg["role"] == "ADMIN" else 4,
             "isActive": True,
             "createdAt": now,
             "updatedAt": now,
         }
-        self.users[user_id] = new_user
-
+        self.users[user_id] = user
         if emp_id not in self.employees:
             self.employees[emp_id] = {
                 "_id": emp_id,
@@ -124,22 +139,13 @@ class DbStore:
                 "employeeCode": cfg["empCode"],
                 "firstName": cfg["firstName"],
                 "lastName": cfg["lastName"],
-                "gender": "Other",
-                "dob": "1990-01-01",
-                "bloodGroup": "B+",
-                "personalEmail": f"{cfg['firstName'].lower()}.{cfg['lastName'].lower()}@gmail.com",
-                "workEmail": clean,
-                "phone": "+91 98450 11111",
+                "workEmail": email,
                 "department": cfg["dept"],
                 "designation": cfg["desig"],
-                "joiningDate": "2023-01-01",
                 "employmentType": "FULL_TIME",
                 "status": "ACTIVE",
-                "shift": "Standard General (09:00 - 18:00)",
-                "location": "Bengaluru HQ (Prestige Tech Park)",
-                "annualSalary": 1500000,
             }
-        return new_user
+        return user
 
     def find_user_by_id(self, user_id: Optional[str]) -> Optional[dict]:
         return self.users.get(user_id) if user_id else None
@@ -211,7 +217,6 @@ class DbStore:
 
     def log_audit(self, entry: dict) -> None:
         doc = merge({}, entry)
-        doc["ipAddress"] = entry.get("ipAddress") or "103.21.124.89"
         doc["_id"] = f"aud_{now_ms()}_{rand_int(1000)}"
         doc["timestamp"] = now_iso()
         self.auditLogs.insert(0, doc)

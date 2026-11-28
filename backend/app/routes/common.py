@@ -13,8 +13,9 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.auth.rbac import ROLE_PERMISSIONS
 from app.auth.security import hash_password
-from app.config import UPLOADS_DIR, is_production
+from app.config import ON_VERCEL, UPLOADS_DIR, is_production
 from app.errors import ApiError
+from app.services import uploads
 from app.services.mailer import build_onboarding_invite_email, send_mail
 from app.stores.db_store import db_store
 from app.stores.invite_store import INVITE_TTL_HOURS, invite_store
@@ -27,8 +28,9 @@ _TOKEN_RE = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 DOCUMENTS_DIR = UPLOADS_DIR / "documents"
 RESUMES_DIR = UPLOADS_DIR / "resumes"
 LOGOS_DIR = UPLOADS_DIR / "logos"
-for _d in (DOCUMENTS_DIR, RESUMES_DIR, LOGOS_DIR):
-    _d.mkdir(parents=True, exist_ok=True)
+if not ON_VERCEL:  # Vercel keeps uploads in MongoDB (app/services/uploads.py)
+    for _d in (DOCUMENTS_DIR, RESUMES_DIR, LOGOS_DIR):
+        _d.mkdir(parents=True, exist_ok=True)
 
 
 # ------------------------------------------------------------------ requests
@@ -269,24 +271,13 @@ def unique_filename(original: str, lower_ext: bool = False) -> str:
 
 
 async def save_upload(upload: UploadFile, directory: Path, max_bytes: int, lower_ext: bool = False) -> dict:
-    """Stream an upload to disk. Returns {storedFileName, path, size, originalName, mimeType}.
-    Raises ApiError(413) when the file is larger than max_bytes."""
+    """Store an upload (disk, or MongoDB on Vercel). Returns {storedFileName, path, size, originalName, mimeType}.
+    Raises ApiError(400) when the file is larger than max_bytes."""
     stored = unique_filename(upload.filename or "", lower_ext)
-    target = directory / stored
-    size = 0
-    try:
-        with open(target, "wb") as out:
-            while chunk := await upload.read(1024 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ApiError(400, "File too large")
-                out.write(chunk)
-    except ApiError:
-        target.unlink(missing_ok=True)
-        raise
+    size = await uploads.write(upload, directory, stored, max_bytes)
     return {
         "storedFileName": stored,
-        "path": target,
+        "path": directory / stored,
         "size": size,
         "originalName": upload.filename or "",
         "mimeType": upload.content_type or "application/octet-stream",

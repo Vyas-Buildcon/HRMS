@@ -89,7 +89,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSuccess, onNavigateToL
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
-                placeholder="priya.sharma@vetan.ai"
+                placeholder="name@company.com"
               />
             </div>
 

@@ -8,7 +8,6 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Promise<User>;
   signup: (firstName: string, lastName: string, email: string, password: string, role?: Role) => Promise<User>;
-  switchRole: (targetRole: Role) => Promise<User>;
   logout: () => void;
   refreshUser: () => Promise<void>;
   updateOnboardingStatus: (completed: boolean, step: number) => void;
@@ -71,17 +70,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
-  const switchRole = async (targetRole: Role): Promise<User> => {
-    const data = await request<AuthResponse>('/auth/switch-role', {
-      method: 'POST',
-      body: JSON.stringify({ targetRole }),
-    });
-    setAuthToken(data.accessToken);
-    setToken(data.accessToken);
-    setUser(data.user);
-    return data.user;
-  };
-
   const logout = () => {
     setAuthToken(null);
     setToken(null);
@@ -110,7 +98,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         signup,
-        switchRole,
         logout,
         refreshUser,
         updateOnboardingStatus,

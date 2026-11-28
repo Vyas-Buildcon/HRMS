@@ -2,11 +2,12 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import RESUMES_DIR, audit, read_body, read_fields_and_files, save_upload
+from app.services import uploads
 from app.services.mailer import build_interview_email, build_offer_email, build_rejection_email, send_mail
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
@@ -457,10 +458,10 @@ async def referral_resume(ref_id: str, user: dict = Depends(require_auth)):
         raise ApiError(404, "Resume not found.")
     if not (user.get("role") == "ADMIN" or r.get("referredById") == user["_id"]):
         raise ApiError(403, "Only HR or the referrer can view this resume.")
-    physical = RESUMES_DIR / r["storedFileName"]
-    if not physical.is_file():
+    response = await uploads.file_response(RESUMES_DIR, r["storedFileName"], r.get("resumeFileName") or "resume.pdf")
+    if response is None:
         raise ApiError(404, "Resume file is missing on the server.")
-    return FileResponse(physical, filename=r.get("resumeFileName") or "resume.pdf")
+    return response
 
 
 @router.put("/recruitment/referrals/{ref_id}/status")

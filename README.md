@@ -2,6 +2,7 @@
 
 ```
 vyas-hrms/
+├── api/index.py       Vercel entry point for the backend (see "Deploy on Vercel")
 ├── frontend/          React 19 + Vite + Tailwind SPA (dev server on :3000)
 │   ├── src/           pages, components, services, types, shared (salaryStructure.ts)
 │   ├── public/        static assets (favicon, PDFs)
@@ -13,7 +14,7 @@ vyas-hrms/
     │   ├── config.py  settings read from backend/.env
     │   ├── routes/    API endpoints, one module per area (auth, employees, payroll, ...)
     │   ├── auth/      JWT + bcrypt, RBAC permissions
-    │   ├── stores/    in-memory data stores and the initial seed data
+    │   ├── stores/    in-memory data stores (initial contents are empty)
     │   ├── database/  MongoDB / JSON-file persistence
     │   ├── services/  mailer (Resend, Brevo, SMTP)
     │   ├── utils/     salary structure, geofence, overtime, JS-compatible helpers
@@ -52,17 +53,40 @@ cd backend
 uvicorn main:app --reload --port 5000
 ```
 
-## Demo data
-```bash
-npm run seed:demo    # stop the backend first
+## First sign-in
+The app starts with no data. The initial logins come from `backend/.env`:
+
 ```
-Adds connected sample data for every page (employees, attendance, leave, payroll, documents,
-recruitment, assets, insurance, tax, notifications, ...) around the demo logins in
-`backend/app/stores/db_store.py` (`DEMO_ACCOUNTS`). It only adds records that are missing, so
-existing data is kept and re-running it is safe. Other seeded colleagues log in with `Demo@12345`.
+ORG_NAME="Your Company"
+SUPERADMIN_EMAIL=...
+SUPERADMIN_PASSWORD=...
+HR_EMAIL=...
+HR_PASSWORD=...
+```
+
+Each account is created the first time it signs in (the super admin gets full `ADMIN` access and is
+taken through company setup). On Vercel, set the same variables in the project's environment.
 
 ## Production
 ```bash
 npm run build        # builds frontend/dist
 npm start            # backend serves the API and frontend/dist on :5000
 ```
+
+## Deploy on Vercel
+`vercel.json` builds `frontend/dist` as the static site and runs the backend as a Python
+function (`api/index.py`) for `/api/*` and `/uploads/*`. In the Vercel project leave
+**Root Directory** empty (repo root) and the framework preset on **Other**.
+
+Serverless functions have no writable disk and no background tasks, so on Vercel:
+- data lives only in MongoDB (`MONGODB_URI` is required, e.g. MongoDB Atlas, with network access
+  allowed from anywhere `0.0.0.0/0`); the first request saves the seed data to an empty database,
+- uploaded files are stored in MongoDB GridFS instead of `backend/uploads/`,
+- PMS reminders run from a daily Vercel Cron job instead of the 6-hourly loop,
+- uploads are limited to ~4.5 MB per request (Vercel's request body limit).
+
+Environment variables to set in the Vercel project: `MONGODB_URI`, `MONGODB_DB_NAME`,
+`JWT_SECRET` (32+ chars, required), `CRON_SECRET`, `APP_ENV=production`, `APP_URL`
+(the site URL, used in e-mailed links), `CORS_ORIGINS` (the site URL), plus the mail and
+`GEMINI_API_KEY` settings you use. Python packages come from the root `requirements.txt`
+(keep it in sync with `backend/requirements.txt`).

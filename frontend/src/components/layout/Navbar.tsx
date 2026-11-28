@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { Role } from '../../types/auth';
-import { Bell, LogOut, ChevronDown, UserCheck } from 'lucide-react';
+import { Bell, LogOut, ChevronDown } from 'lucide-react';
 import { VetanLogo } from '../common/anusyuti_logo';
 
 interface NavbarProps {
@@ -19,22 +19,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   isSidebarOpen,
   onToggleSidebar,
 }) => {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
-  const [isSwitching, setIsSwitching] = useState(false);
-
-  const handleRoleSwitch = async (role: Role) => {
-    setIsSwitching(true);
-    try {
-      await switchRole(role);
-      setIsProfileOpen(false);
-    } catch (err) {
-      console.error('Failed to switch role', err);
-    } finally {
-      setIsSwitching(false);
-    }
-  };
-
   const getRoleBadgeStyle = (role: Role) => {
     switch (role) {
       case 'SUPER_ADMIN':
@@ -108,30 +94,6 @@ export const Navbar: React.FC<NavbarProps> = ({
         </span>
       </div>
 
-      {/* Zone 2: Center (Role Testing Switcher Dropdown) */}
-      <div className="hidden md:flex items-center gap-2.5 px-3 py-1.5 bg-[#012a52] rounded-xl text-xs border border-[#039583]/50 shadow-inner">
-        <div className="text-slate-300 font-semibold flex items-center gap-1.5 uppercase tracking-wider text-[10px] shrink-0">
-          <UserCheck className="w-3.5 h-3.5 text-[#039583]" />
-          Active Role:
-        </div>
-        <select
-          value={user?.role || 'EMPLOYEE'}
-          onChange={(e) => handleRoleSwitch(e.target.value as Role)}
-          disabled={isSwitching}
-          className="bg-[#023b77] text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-[#039583] focus:outline-none focus:ring-2 focus:ring-[#039583] cursor-pointer shadow-xs"
-        >
-          <option value="SUPER_ADMIN">Super Admin</option>
-          <option value="ADMIN_1">Admin 1</option>
-          <option value="ADMIN_2">Admin 2</option>
-          <option value="FINANCE">Finance</option>
-          <option value="HR">HR</option>
-          <option value="ACCOUNTS">Accounts</option>
-          <option value="AUDITORS">Auditors</option>
-          <option value="MANAGER">Manager</option>
-          <option value="EMPLOYEE">Employee</option>
-        </select>
-      </div>
-
       {/* Zone 3: Actions (Notifications, Profile) */}
       <div className="flex items-center gap-3">
         <button
@@ -188,28 +150,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                     {user?.employee?.department || 'Operations'}
                   </span>
                 </div>
-              </div>
-
-              <div className="px-4 py-3 border-b border-slate-100">
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Select Role to Switch
-                </label>
-                <select
-                  value={user?.role || 'EMPLOYEE'}
-                  onChange={(e) => handleRoleSwitch(e.target.value as Role)}
-                  disabled={isSwitching}
-                  className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-xs font-bold rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-[#039583] cursor-pointer"
-                >
-                  <option value="SUPER_ADMIN">Super Admin (Full Access)</option>
-                  <option value="ADMIN_1">Admin 1 (Operations & HR)</option>
-                  <option value="ADMIN_2">Admin 2 (Assets & Ticketing)</option>
-                  <option value="FINANCE">Finance (Payroll & Loans)</option>
-                  <option value="HR">HR (Core HR & Onboarding)</option>
-                  <option value="ACCOUNTS">Accounts (Ledger & Posting)</option>
-                  <option value="AUDITORS">Auditors (Read Only Compliance)</option>
-                  <option value="MANAGER">Manager (Team Approvals)</option>
-                  <option value="EMPLOYEE">Employee (Self Service)</option>
-                </select>
               </div>
 
               <div className="px-2 pt-2">

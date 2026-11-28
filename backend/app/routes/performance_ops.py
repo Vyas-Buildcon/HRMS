@@ -8,6 +8,8 @@ Performance Management (PMS) – Phase 4 and the brief's "Later" items:
 """
 
 import asyncio
+import os
+import secrets
 from collections import Counter, defaultdict
 from datetime import date
 from typing import Optional
@@ -327,6 +329,17 @@ async def reminder_loop() -> None:
         except Exception as err:  # noqa: BLE001 - never kill the loop
             print("[pms] reminder run failed:", err)
         await asyncio.sleep(6 * 3600 - 60)
+
+
+@router.get("/reminders/cron", include_in_schema=False)
+async def reminders_cron(request: Request):
+    """Vercel Cron (see vercel.json) - stands in for reminder_loop, which can't run serverless."""
+    secret = os.environ.get("CRON_SECRET") or ""
+    if not secret or not secrets.compare_digest(request.headers.get("authorization") or "", f"Bearer {secret}"):
+        raise ApiError(401, "Unauthorized.")
+    if not reminders_enabled():
+        return {"enabled": False}
+    return {"enabled": True, **await run_reminders()}
 
 
 @router.get("/reminders")

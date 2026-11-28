@@ -126,17 +126,7 @@ export const ReportsPage: React.FC = () => {
     }, 800);
   };
 
-  // Mock Report Data for the active run preview
-  const mockTableData = [
-    { code: 'ZEN-101', name: 'Aarav Sharma', dept: 'Engineering & Technology', location: 'Bengaluru HQ', status: 'PERMANENT', jobType: 'Full time', ctc: '₹24,00,000', joining: '2022-04-15' },
-    { code: 'ZEN-102', name: 'Diya Patel', dept: 'Engineering & Technology', location: 'Bengaluru HQ', status: 'PERMANENT', jobType: 'Full time', ctc: '₹18,50,000', joining: '2023-01-10' },
-    { code: 'ZEN-103', name: 'Rohan Verma', dept: 'Product & Design', location: 'Mumbai Regional Office', status: 'PROBATION', jobType: 'Full time', ctc: '₹16,00,000', joining: '2026-06-01' },
-    { code: 'ZEN-104', name: 'Ananya Iyer', dept: 'Sales & Customer Success', location: 'Delhi NCR Hub', status: 'PERMANENT', jobType: 'Full time', ctc: '₹14,50,000', joining: '2023-09-20' },
-    { code: 'ZEN-105', name: 'Vikram Malhotra', dept: 'Finance & Compliance', location: 'Bengaluru HQ', status: 'PERMANENT', jobType: 'Full time', ctc: '₹22,00,000', joining: '2021-11-05' },
-    { code: 'ZEN-106', name: 'Siddharth Rao', dept: 'Engineering & Technology', location: 'Bengaluru HQ', status: 'PROBATION', jobType: 'Internship', ctc: '₹4,80,000', joining: '2026-07-15' },
-    { code: 'ZEN-107', name: 'Priya Sundaram', dept: 'People Operations & HR', location: 'Bengaluru HQ', status: 'PERMANENT', jobType: 'Full time', ctc: '₹15,00,000', joining: '2024-02-01' },
-    { code: 'ZEN-108', name: 'Kavya Nair', dept: 'Product & Design', location: 'Remote / Hybrid', status: 'TEMPORARY', jobType: 'Contract', ctc: '₹12,00,000', joining: '2026-03-12' },
-  ];
+  const mockTableData: { code: string; name: string; dept: string; location: string; status: string; jobType: string; ctc: string; joining: string }[] = [];
 
   const templatesList: ReportTemplateItem[] = [
     { id: 't1', name: 'Workforce Headcount & Demographics Master', category: 'People & HR', description: 'Complete employee roster including department, designation, status, job type, and joining date.', defaultFormat: 'XLSX' },
@@ -147,18 +137,9 @@ export const ReportsPage: React.FC = () => {
     { id: 't6', name: 'Probation Milestone & Onboarding Queue Tracker', category: 'Lifecycle', description: '6-month probation evaluations, confirmation due dates, and document verification queue.', defaultFormat: 'PDF' },
   ];
 
-  const schedulesList: ScheduledReport[] = [
-    { id: 's1', reportName: 'Monthly Payroll & CTC Disbursal Summary', frequency: 'Monthly (1st of Month)', recipients: 'finance@vetan.ai, hr@vetan.ai', nextRunDate: '2026-11-01', status: 'ACTIVE', format: 'XLSX' },
-    { id: 's2', reportName: 'Weekly Attendance & Late Arrival Audit', frequency: 'Weekly (Every Monday)', recipients: 'operations@vetan.ai', nextRunDate: '2026-10-26', status: 'ACTIVE', format: 'CSV' },
-    { id: 's3', reportName: 'Quarterly Form 24Q Tax & Compliance Ledger', frequency: 'Quarterly', recipients: 'tax-admin@vetan.ai', nextRunDate: '2026-12-31', status: 'PAUSED', format: 'PDF' },
-  ];
+  const schedulesList: ScheduledReport[] = [];
 
-  const generatedFilesList: GeneratedFile[] = [
-    { id: 'g1', fileName: 'Workforce_Headcount_Summary_10-19-2026.pdf', reportType: 'Programme summary (KPIs)', generatedAt: '2026-10-19 08:30 AM', generatedBy: 'Aditya Kapoor (HR)', fileSize: '1.4 MB', format: 'PDF' },
-    { id: 'g2', fileName: 'Monthly_Payroll_CTC_Disbursal_Sep2026.xlsx', reportType: 'Payroll & CTC Disbursal', generatedAt: '2026-09-30 06:15 PM', generatedBy: 'Aditya Kapoor (HR)', fileSize: '3.2 MB', format: 'XLSX' },
-    { id: 'g3', fileName: 'Attendance_Overtime_Ledger_Sep2026.csv', reportType: 'Attendance & Overtime', generatedAt: '2026-09-29 07:00 PM', generatedBy: 'System Automated', fileSize: '840 KB', format: 'CSV' },
-    { id: 'g4', fileName: 'Statutory_Form24Q_Tax_Q2_2026.pdf', reportType: 'Form 24Q Tax Compliance', generatedAt: '2026-09-15 04:45 PM', generatedBy: 'System Automated', fileSize: '2.1 MB', format: 'PDF' },
-  ];
+  const generatedFilesList: GeneratedFile[] = [];
 
   return (
     <div className="space-y-5">
@@ -663,7 +644,7 @@ export const ReportsPage: React.FC = () => {
                 <input
                   type="email"
                   required
-                  placeholder="auditor@vetan.ai"
+                  placeholder="name@company.com"
                   value={shareEmail}
                   onChange={(e) => setShareEmail(e.target.value)}
                   className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
