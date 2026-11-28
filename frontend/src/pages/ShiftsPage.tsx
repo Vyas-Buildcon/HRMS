@@ -4,8 +4,6 @@ import { attendanceService } from '../services/attendanceService';
 import { employeeService } from '../services/employeeService';
 import { Shift } from '../types/attendance';
 import { Department, Employee } from '../types/employee';
-import { exportToExcel, exportToPdf } from '../utils/exportUtils';
-import { ExportButtons } from '../components/common/ExportButtons';
 import {
   Calendar,
   Clock,
@@ -32,7 +30,7 @@ import {
 
 export const ShiftsPage: React.FC = () => {
   const { user } = useAuth();
-  const canManageShifts = user?.role === 'ADMIN';
+  const canManageShifts = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR'].includes(user?.role || '');
 
   const [activeMainTab, setActiveMainTab] = useState<'ACTIVE' | 'HISTORY' | 'ROSTER'>('ACTIVE');
   const [shifts, setShifts] = useState<Shift[]>([]);
@@ -67,6 +65,9 @@ export const ShiftsPage: React.FC = () => {
     breakMinutes: 60,
     gracePeriodMinutes: 15,
     isNightShift: false,
+    type: 'FIXED' as 'FIXED' | 'ROTATIONAL',
+    rotationShiftIds: [] as string[],
+    rotateEveryDays: 7,
     departments: [] as string[],
     assignedEmployeeIds: [] as string[],
     isActive: true,
@@ -116,6 +117,9 @@ export const ShiftsPage: React.FC = () => {
       breakMinutes: shift.breakMinutes ?? 60,
       gracePeriodMinutes: shift.gracePeriodMinutes ?? 15,
       isNightShift: Boolean(shift.isNightShift),
+      type: shift.type || 'FIXED',
+      rotationShiftIds: shift.rotationShiftIds || [],
+      rotateEveryDays: shift.rotateEveryDays || 7,
       departments: shift.departments ? [...shift.departments] : [],
       assignedEmployeeIds: shift.assignedEmployeeIds ? [...shift.assignedEmployeeIds] : [],
       isActive: shift.isActive !== false,
@@ -269,97 +273,15 @@ export const ShiftsPage: React.FC = () => {
     return full.includes(search.toLowerCase());
   });
 
-  const handleExportExcel = () => {
-    if (activeMainTab === 'ROSTER') {
-      exportToExcel(
-        filteredEmployeesForRoster,
-        'Employee_Shift_Roster_Report',
-        'Roster',
-        [
-          { header: 'Employee Code', key: 'employeeCode' },
-          { header: 'Employee Name', key: (e) => `${e.firstName} ${e.lastName}` },
-          { header: 'Department', key: 'department' },
-          { header: 'Designation', key: 'designation' },
-          { header: 'Assigned Shift', key: (e) => e.shift || 'Default' },
-        ]
-      );
-    } else if (activeMainTab === 'HISTORY') {
-      exportToExcel(
-        filteredEndedShifts,
-        'Shift_History_Report',
-        'ShiftHistory',
-        [
-          { header: 'Shift Code', key: 'code' },
-          { header: 'Shift Name', key: 'name' },
-          { header: 'Start Time', key: 'startTime' },
-          { header: 'End Time', key: 'endTime' },
-          { header: 'Ended At', key: (s) => s.endedAt ? new Date(s.endedAt).toLocaleDateString() : 'N/A' },
-          { header: 'Ended By', key: (s) => s.endedBy || 'Admin' },
-          { header: 'Reason', key: (s) => s.endReason || 'Ended' },
-        ]
-      );
-    } else {
-      exportToExcel(
-        filteredActiveShifts,
-        'Active_Work_Shifts_Report',
-        'Shifts',
-        [
-          { header: 'Shift Code', key: 'code' },
-          { header: 'Shift Name', key: 'name' },
-          { header: 'Start Time', key: 'startTime' },
-          { header: 'End Time', key: 'endTime' },
-          { header: 'Expected Hours', key: 'expectedHours' },
-          { header: 'Night Shift', key: (s) => s.isNightShift ? 'Yes' : 'No' },
-          { header: 'Assigned Employees', key: (s) => s.assignedEmployees?.join(', ') || 'General' },
-        ]
-      );
-    }
-  };
 
-  const handleExportPdf = () => {
-    if (activeMainTab === 'ROSTER') {
-      const headers = ['Code', 'Employee', 'Department', 'Designation', 'Assigned Shift'];
-      const rows = filteredEmployeesForRoster.map((e) => [
-        e.employeeCode,
-        `${e.firstName} ${e.lastName}`,
-        e.department,
-        e.designation,
-        e.shift || 'Default',
-      ]);
-      exportToPdf('Employee Shift Allocation Roster Report', headers, rows, 'Employee_Shift_Roster_Report');
-    } else if (activeMainTab === 'HISTORY') {
-      const headers = ['Code', 'Shift Name', 'Timing', 'Ended Date', 'Ended By', 'End Reason'];
-      const rows = filteredEndedShifts.map((s) => [
-        s.code,
-        s.name,
-        `${s.startTime} - ${s.endTime}`,
-        s.endedAt ? new Date(s.endedAt).toLocaleDateString() : 'N/A',
-        s.endedBy || 'Admin',
-        s.endReason || 'Ended',
-      ]);
-      exportToPdf('Historical Ended Work Shifts Policy Audit Report', headers, rows, 'Shift_History_Report');
-    } else {
-      const headers = ['Code', 'Shift Name', 'Hours', 'Type', 'Break', 'Grace', 'Assigned Count'];
-      const rows = filteredActiveShifts.map((s) => [
-        s.code,
-        s.name,
-        `${s.startTime} - ${s.endTime}`,
-        s.isNightShift ? 'Night' : 'Day',
-        `${s.breakMinutes}m`,
-        `${s.gracePeriodMinutes}m`,
-        `${s.assignedEmployees?.length || 0} employees`,
-      ]);
-      exportToPdf('Active Work Shifts & Roster Policies Report', headers, rows, 'Active_Work_Shifts_Report');
-    }
-  };
 
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-[#023b77] text-white p-6 rounded-2xl border border-[#039583]/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
-            <Clock className="w-6 h-6 text-[#039583]" />
+            <Clock className="w-6 h-6 text-accent" />
             Work Shifts & Employee Rosters
           </h1>
           <p className="text-xs text-blue-100/80 mt-1">
@@ -368,13 +290,9 @@ export const ShiftsPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <ExportButtons
-            onExportExcel={handleExportExcel}
-            onExportPdf={handleExportPdf}
-          />
           <button
             onClick={fetchShiftsAndEmployees}
-            className="p-2.5 bg-[#012a52] hover:bg-[#023b77] text-white rounded-xl transition cursor-pointer border border-[#039583]/50"
+            className="p-2.5 bg-navy hover:bg-primary-hover text-white rounded-xl transition cursor-pointer border border-accent/50"
             title="Refresh rosters"
           >
             <RotateCcw className="w-4 h-4" />
@@ -383,7 +301,7 @@ export const ShiftsPage: React.FC = () => {
           {canManageShifts && (
             <button
               onClick={handleOpenCreateModal}
-              className="px-4 py-2.5 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-xs cursor-pointer border border-[#039583]"
+              className="px-4 py-2.5 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-xs cursor-pointer border border-accent"
             >
               <Plus className="w-4 h-4" />
               Configure New Shift
@@ -487,7 +405,7 @@ export const ShiftsPage: React.FC = () => {
             }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white transition"
+            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white transition"
           />
           {search && (
             <button
@@ -513,7 +431,7 @@ export const ShiftsPage: React.FC = () => {
                 onClick={() => setFilterType(tab.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   filterType === tab.id
-                    ? 'bg-slate-900 text-white shadow-2xs'
+                    ? 'bg-primary text-white shadow-2xs'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
@@ -541,7 +459,7 @@ export const ShiftsPage: React.FC = () => {
             {canManageShifts && (
               <button
                 onClick={handleOpenCreateModal}
-                className="mt-4 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                className="mt-4 px-4 py-2 bg-slate-900 hover:bg-primary-hover text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Configure New Shift
@@ -765,7 +683,7 @@ export const ShiftsPage: React.FC = () => {
                                 : emp.shift || ''
                             }
                             onChange={(e) => handleQuickEmployeeShiftChange(emp._id, e.target.value)}
-                            className="p-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:ring-1 focus:ring-slate-900 focus:outline-none"
+                            className="p-1.5 bg-white border border-slate-300 rounded-lg text-xs font-medium text-slate-800 focus:ring-1 focus:ring-primary/25 focus:outline-none"
                           >
                             {activeShifts.map((s) => (
                               <option key={s._id} value={`${s.name} (${s.startTime} - ${s.endTime})`}>
@@ -895,7 +813,7 @@ export const ShiftsPage: React.FC = () => {
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                     required
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
 
@@ -907,7 +825,7 @@ export const ShiftsPage: React.FC = () => {
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value })}
                     required
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono uppercase text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono uppercase text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
               </div>
@@ -920,7 +838,7 @@ export const ShiftsPage: React.FC = () => {
                     value={formData.startTime}
                     onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
                     required
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
 
@@ -931,7 +849,7 @@ export const ShiftsPage: React.FC = () => {
                     value={formData.endTime}
                     onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
                     required
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
               </div>
@@ -947,7 +865,7 @@ export const ShiftsPage: React.FC = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, expectedHours: Number(e.target.value) })
                     }
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
 
@@ -961,7 +879,7 @@ export const ShiftsPage: React.FC = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, breakMinutes: Number(e.target.value) })
                     }
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
 
@@ -975,16 +893,64 @@ export const ShiftsPage: React.FC = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, gracePeriodMinutes: Number(e.target.value) })
                     }
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:bg-white"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:bg-white"
                   />
                 </div>
               </div>
+
+              {/* Rotational shifts cycle through other shifts (e.g. day / night weekly) */}
+              {!editingShift && (
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.type === 'ROTATIONAL'}
+                      onChange={(e) => setFormData({ ...formData, type: e.target.checked ? 'ROTATIONAL' : 'FIXED' })}
+                    />
+                    Rotational shift (rotates between existing shifts)
+                  </label>
+                  {formData.type === 'ROTATIONAL' && (
+                    <>
+                      <div className="flex flex-wrap gap-3">
+                        {shifts.filter((s) => s.status !== 'ENDED' && s.type !== 'ROTATIONAL').map((s) => (
+                          <label key={s._id} className="flex items-center gap-1.5 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={formData.rotationShiftIds.includes(s._id)}
+                              onChange={() =>
+                                setFormData({
+                                  ...formData,
+                                  rotationShiftIds: formData.rotationShiftIds.includes(s._id)
+                                    ? formData.rotationShiftIds.filter((x) => x !== s._id)
+                                    : [...formData.rotationShiftIds, s._id],
+                                })
+                              }
+                            />
+                            {s.name} ({s.startTime}–{s.endTime})
+                          </label>
+                        ))}
+                      </div>
+                      <label className="flex items-center gap-2">
+                        Rotate every
+                        <input
+                          type="number"
+                          min={1}
+                          value={formData.rotateEveryDays}
+                          onChange={(e) => setFormData({ ...formData, rotateEveryDays: Number(e.target.value) })}
+                          className="w-16 p-1.5 rounded border border-slate-300"
+                        />
+                        days (in the order ticked)
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* Employee-Specific Assignment Section */}
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <div className="flex items-center justify-between mb-2">
                   <label className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-[#039583]" />
+                    <Users className="w-4 h-4 text-accent" />
                     Assign Specific Employees ({formData.assignedEmployeeIds.length} Selected)
                   </label>
                   <span className="text-[10px] text-slate-400">Employee Specific Assignment</span>
@@ -1007,7 +973,7 @@ export const ShiftsPage: React.FC = () => {
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => toggleEmpSelection(emp._id)}
-                            className="rounded text-slate-900 focus:ring-slate-900 cursor-pointer"
+                            className="rounded text-slate-900 focus:ring-primary/25 cursor-pointer"
                           />
                           <div>
                             <span className="font-bold">
@@ -1036,7 +1002,7 @@ export const ShiftsPage: React.FC = () => {
                     id="nightShift"
                     checked={formData.isNightShift}
                     onChange={(e) => setFormData({ ...formData, isNightShift: e.target.checked })}
-                    className="rounded text-slate-900 focus:ring-slate-900 cursor-pointer"
+                    className="rounded text-slate-900 focus:ring-primary/25 cursor-pointer"
                   />
                   <label htmlFor="nightShift" className="font-semibold text-slate-700 cursor-pointer">
                     Classify as Night / Overnight Shift (crosses midnight)
@@ -1055,7 +1021,7 @@ export const ShiftsPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 bg-slate-900 hover:bg-primary-hover text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                 >
                   {editingShift ? (
                     <>

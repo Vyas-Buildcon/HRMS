@@ -11,11 +11,27 @@
     }
   },
   "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index" },
-    { "source": "/uploads/:path*", "destination": "/api/index" },
-    { "source": "/:path*", "destination": "/index.html" }
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/uploads/:path*",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/:path*",
+      "destination": "/index.html"
+    }
   ],
   "crons": [
-    { "path": "/api/performance/reminders/cron", "schedule": "0 3 * * *" }
+    {
+      "path": "/api/performance/reminders/cron",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/exits/cron",
+      "schedule": "45 18 * * *"
+    }
   ]
 }

@@ -1,680 +1,110 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { useAuth } from '../context/AuthContext';
-import { employeeService } from '../services/employeeService';
-import { Department, Location } from '../types/employee';
+import { api } from '../services/api';
+import { isReadOnlyRole } from '../utils/access';
 import {
-  FileText,
-  Play,
-  Download,
-  Share2,
-  Calendar,
-  Building2,
-  MapPin,
-  CheckSquare,
-  Square,
-  Clock,
-  CheckCircle2,
-  FileSpreadsheet,
-  Plus,
-  Mail,
-  X,
-  Search,
-  SlidersHorizontal,
-  Lock,
-  Layers,
-  Sparkles,
-} from 'lucide-react';
+  Badge, btn, card, downloadApiFile, errMsg, fmtDate, inputCls, Modal, Msg, MsgState, okMsg, PageHeader, PRIMARY, SECONDARY, Table,
+} from '../components/common/ui';
 
-interface ReportTemplateItem {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  defaultFormat: string;
-}
-
-interface ScheduledReport {
-  id: string;
-  reportName: string;
-  frequency: string;
-  recipients: string;
-  nextRunDate: string;
-  status: 'ACTIVE' | 'PAUSED';
-  format: string;
-}
-
-interface GeneratedFile {
-  id: string;
-  fileName: string;
-  reportType: string;
-  generatedAt: string;
-  generatedBy: string;
-  fileSize: string;
-  format: string;
-}
+const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave'];
+const NEEDS_MONTH = ['attendance', 'payroll-register', 'payroll-cost'];
 
 export const ReportsPage: React.FC = () => {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
-
-  // Navigation Sub-tabs matching reference
-  const [activeTab, setActiveTab] = useState<'run' | 'templates' | 'schedules' | 'generated'>('run');
-
-  // Filter Bar state matching reference image
-  const [reportType, setReportType] = useState<string>('headcount_summary');
-  const [period, setPeriod] = useState<string>('Monthly');
-  const [containingDate, setContainingDate] = useState<string>('2026-10-19');
-  const [selectedDept, setSelectedDept] = useState<string>('ALL');
-  const [selectedLocation, setSelectedLocation] = useState<string>('ALL');
-
-  // Download formats state matching reference checkboxes
-  const [selectedFormat, setSelectedFormat] = useState<'PDF' | 'Excel' | 'CSV' | 'Word'>('PDF');
-
-  // Dynamic Departments & Locations
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [locations, setLocations] = useState<Location[]>([]);
-
-  // Execution & Preview State
-  const [isExecuting, setIsExecuting] = useState(false);
-  const [hasRun, setHasRun] = useState(true); // Default to executed preview
-  const [toastNotice, setToastNotice] = useState<string | null>(null);
-
-  // Share Modal State
-  const [isShareOpen, setIsShareOpen] = useState(false);
-  const [shareEmail, setShareEmail] = useState('');
-  const [shareSuccess, setShareSuccess] = useState(false);
+  const [catalog, setCatalog] = useState<any[]>([]);
+  const [key, setKey] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>({ month: new Date().toISOString().slice(0, 7), from: `${new Date().getFullYear()}-01-01`, to: new Date().toISOString().slice(0, 10) });
+  const [data, setData] = useState<any>(null);
+  const [msg, setMsg] = useState<MsgState>(null);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [sched, setSched] = useState<any>(null);
 
   useEffect(() => {
-    employeeService.getDepartments().then((res) => {
-      if (res.departments) setDepartments(res.departments);
-    }).catch(() => {});
-    employeeService.getLocations().then((res) => {
-      if (res.locations) setLocations(res.locations);
-    }).catch(() => {});
+    api.get<any>('/reports').then((r) => { setCatalog(r.reports); if (r.reports[0]) setKey(r.reports[0].key); }).catch((e) => setMsg(errMsg(e)));
+    loadSchedules();
   }, []);
+  const loadSchedules = () => api.get<any>('/reports-schedules').then((r) => setSchedules(r.schedules)).catch(() => undefined);
 
-  const handleRunReport = () => {
-    setIsExecuting(true);
-    setToastNotice(null);
-    setTimeout(() => {
-      setIsExecuting(false);
-      setHasRun(true);
-      setToastNotice(`Report generated successfully as of ${containingDate}!`);
-      setTimeout(() => setToastNotice(null), 4000);
-    }, 600);
+  const qs = () => {
+    const p = new URLSearchParams();
+    if (NEEDS_PERIOD.includes(key)) { p.set('from', filters.from); p.set('to', filters.to); }
+    if (NEEDS_MONTH.includes(key)) p.set('month', filters.month);
+    ['department', 'location', 'groupBy'].forEach((k) => filters[k] && p.set(k, filters[k]));
+    return p.toString();
+  };
+  const run = () => api.get<any>(`/reports/${key}?${qs()}`).then(setData).catch((e) => { setData(null); setMsg(errMsg(e)); });
+  useEffect(() => { if (key) run(); }, [key]);
+
+  const pdf = () => {
+    if (!data) return;
+    const doc = new jsPDF({ orientation: data.columns.length > 6 ? 'landscape' : 'portrait' });
+    doc.setFontSize(12);
+    doc.text(`${data.title} (${data.scope.toLowerCase()} scope)`, 14, 14);
+    doc.setFontSize(8);
+    doc.text(`Generated ${fmtDate(data.generatedAt)} by ${user?.firstName} ${user?.lastName}${data.masked.length ? ` · masked: ${data.masked.join(', ')}` : ''}`, 14, 20);
+    autoTable(doc, { startY: 24, head: [data.columns], body: data.rows.map((r: any) => data.columns.map((c: string) => String(r[c] ?? ''))), styles: { fontSize: 7 } });
+    doc.save(`${key}.pdf`);
+    // the server logs every export; the PDF is built from the same scoped, masked rows
+    downloadApiFile(`/reports/${key}/export?${qs()}`, `${key}.csv`).catch(() => undefined);
   };
 
-  const handleDownload = () => {
-    const ext = selectedFormat.toLowerCase();
-    setToastNotice(`Downloading report as ${selectedFormat} file (${reportType}_${containingDate}.${ext === 'excel' ? 'xlsx' : ext === 'word' ? 'docx' : ext})...`);
-    setTimeout(() => {
-      setToastNotice(`Downloaded ${selectedFormat} report to your device!`);
-      setTimeout(() => setToastNotice(null), 4000);
-    }, 1200);
+  const createSchedule = async () => {
+    try {
+      await api.post('/reports-schedules', { reportKey: sched.reportKey, frequency: sched.frequency, recipients: sched.recipients.split(',').map((s: string) => s.trim()).filter(Boolean) });
+      setSched(null);
+      setMsg(okMsg('Report scheduled.'));
+      loadSchedules();
+    } catch (e) { setMsg(errMsg(e)); }
   };
-
-  const handleShareSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!shareEmail.trim()) return;
-    setShareSuccess(true);
-    setTimeout(() => {
-      setShareSuccess(false);
-      setIsShareOpen(false);
-      setShareEmail('');
-      setToastNotice(`Report link shared to ${shareEmail}!`);
-      setTimeout(() => setToastNotice(null), 4000);
-    }, 800);
-  };
-
-  const mockTableData: { code: string; name: string; dept: string; location: string; status: string; jobType: string; ctc: string; joining: string }[] = [];
-
-  const templatesList: ReportTemplateItem[] = [
-    { id: 't1', name: 'Workforce Headcount & Demographics Master', category: 'People & HR', description: 'Complete employee roster including department, designation, status, job type, and joining date.', defaultFormat: 'XLSX' },
-    { id: 't2', name: 'Monthly Payroll Disbursal & Statutory CTC', category: 'Payroll & Finance', description: 'Gross salary, PF, ESI, TDS deductions, net pay disbursal, and bank account numbers.', defaultFormat: 'XLSX' },
-    { id: 't3', name: 'Attendance Adherence & Overtime Ledger', category: 'Time & Attendance', description: 'Present days, late arrivals, shift hours, and overtime calculations per employee.', defaultFormat: 'CSV' },
-    { id: 't4', name: 'Leave Quota Consumption & Carry-Forward', category: 'Leaves', description: 'Casual, Sick, Earned Leave balances, LOP deductions, and carry-forward metrics.', defaultFormat: 'CSV' },
-    { id: 't5', name: 'Form 24Q Quarterly Tax & Statutory Filings', category: 'Tax & Compliance', description: 'Quarterly TDS deductions, employee tax regimes, and Form 16 preparation ledger.', defaultFormat: 'PDF' },
-    { id: 't6', name: 'Probation Milestone & Onboarding Queue Tracker', category: 'Lifecycle', description: '6-month probation evaluations, confirmation due dates, and document verification queue.', defaultFormat: 'PDF' },
-  ];
-
-  const schedulesList: ScheduledReport[] = [];
-
-  const generatedFilesList: GeneratedFile[] = [];
 
   return (
     <div className="space-y-5">
-      {/* Top Navigation Bar matching reference style */}
-      <div className="border-b border-slate-200 flex items-center gap-8 text-sm font-semibold text-slate-600 px-1 pt-1">
-        <button
-          onClick={() => setActiveTab('run')}
-          className={`pb-3 relative cursor-pointer transition-colors ${
-            activeTab === 'run'
-              ? 'text-[#039583] font-bold border-b-2 border-[#039583]'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Run a report
-        </button>
-        <button
-          onClick={() => setActiveTab('templates')}
-          className={`pb-3 relative cursor-pointer transition-colors ${
-            activeTab === 'templates'
-              ? 'text-[#039583] font-bold border-b-2 border-[#039583]'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Templates
-        </button>
-        <button
-          onClick={() => setActiveTab('schedules')}
-          className={`pb-3 relative cursor-pointer transition-colors ${
-            activeTab === 'schedules'
-              ? 'text-[#039583] font-bold border-b-2 border-[#039583]'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Schedules
-        </button>
-        <button
-          onClick={() => setActiveTab('generated')}
-          className={`pb-3 relative cursor-pointer transition-colors ${
-            activeTab === 'generated'
-              ? 'text-[#039583] font-bold border-b-2 border-[#039583]'
-              : 'hover:text-slate-900'
-          }`}
-        >
-          Generated
-        </button>
+      <PageHeader title="Reports" subtitle="Reports and exports follow your access: your team, your own data, or the whole organisation. Sensitive fields are masked for roles that may not see them; every export is logged." />
+      <Msg msg={msg} />
+      <div className={card}>
+        <div className="flex flex-wrap gap-2 items-end text-xs">
+          <label>Report<select className={inputCls + ' w-60'} value={key} onChange={(e) => setKey(e.target.value)}>{catalog.map((c) => <option key={c.key} value={c.key}>{c.title} ({c.scope.toLowerCase()})</option>)}</select></label>
+          {NEEDS_PERIOD.includes(key) && <><label>From<input type="date" className={inputCls} value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
+            <label>To<input type="date" className={inputCls} value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label></>}
+          {NEEDS_MONTH.includes(key) && <label>Month<input type="month" className={inputCls} value={filters.month} onChange={(e) => setFilters({ ...filters, month: e.target.value })} /></label>}
+          {key === 'headcount' && <label>Group by<select className={inputCls} value={filters.groupBy || 'department'} onChange={(e) => setFilters({ ...filters, groupBy: e.target.value })}><option value="department">Department</option><option value="location">Location</option><option value="designation">Designation</option></select></label>}
+          {key !== 'my-statement' && <label>Department<input className={inputCls} placeholder="All" value={filters.department || ''} onChange={(e) => setFilters({ ...filters, department: e.target.value })} /></label>}
+          <button className={btn(PRIMARY)} onClick={run}>Run</button>
+          {data && <button className={btn(SECONDARY)} onClick={() => downloadApiFile(`/reports/${key}/export?${qs()}`, `${key}.csv`).catch((e) => setMsg(errMsg(e)))}>Export CSV</button>}
+          {data && <button className={btn(SECONDARY)} onClick={pdf}>Export PDF</button>}
+          {!isReadOnlyRole(user?.role) && key !== 'my-statement' && <button className={btn(SECONDARY)} onClick={() => setSched({ reportKey: key, frequency: 'MONTHLY', recipients: user?.email || '' })}>Schedule by email</button>}
+        </div>
+        {data && (
+          <>
+            <p className="text-xs text-slate-500">{data.rows.length} rows · scope {data.scope.toLowerCase()}{data.masked.length ? ` · masked for your role: ${data.masked.join(', ')}` : ''}</p>
+            <Table rows={data.rows} rowKey={(_, i) => String(i)} cols={data.columns.map((c: string) => ({ key: c, label: c.replace(/([A-Z])/g, ' $1') }))} />
+          </>
+        )}
       </div>
-
-      {toastNotice && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between shadow-xs animate-in fade-in">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{toastNotice}</span>
-          </div>
-          <button onClick={() => setToastNotice(null)} className="text-emerald-700 hover:text-emerald-900 cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+      {schedules.length > 0 && (
+        <div className={card}>
+          <h3 className="font-bold text-sm">Scheduled reports</h3>
+          <Table rows={schedules} cols={[
+            { key: 'title', label: 'Report' }, { key: 'frequency', label: 'Frequency' }, { key: 'recipients', label: 'Recipients', render: (s) => s.recipients.join(', ') },
+            { key: 'lastRunAt', label: 'Last sent', render: (s) => fmtDate(s.lastRunAt) }, { key: 'active', label: 'Status', render: (s) => <Badge s={s.active ? 'ACTIVE' : 'CANCELLED'} /> },
+            { key: 'a', label: '', render: (s) => <button className={btn(SECONDARY)} onClick={() => api.post<any>(`/reports-schedules/${s._id}/run`).then((r) => setMsg(okMsg(`Sent to ${r.results.filter((x: any) => x.sent).length} recipient(s).`))).catch((e) => setMsg(errMsg(e)))}>Send now</button> },
+          ]} />
         </div>
       )}
-
-      {/* ================= TAB 1: RUN A REPORT (EXACT REFERENCE DESIGN) ================= */}
-      {activeTab === 'run' && (
-        <div className="space-y-6">
-          {/* Main Filter Panel Card matching the uploaded reference image */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-6 space-y-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
-              {/* Filter 1: Report Select */}
-              <div className="space-y-1.5 lg:col-span-1">
-                <label className="block text-xs font-bold text-slate-700">Report</label>
-                <select
-                  value={reportType}
-                  onChange={(e) => setReportType(e.target.value)}
-                  className="w-full text-xs font-medium bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#039583] shadow-2xs"
-                >
-                  <option value="headcount_summary">Programme summary (KPIs vs previous period)</option>
-                  <option value="payroll_disbursal">Monthly Payroll & CTC Disbursal</option>
-                  <option value="attendance_overtime">Attendance & Overtime Ledger</option>
-                  <option value="leave_balances">Leave Quota & Balance Statement</option>
-                  <option value="form24q_tax">Form 24Q Statutory Tax Compliance</option>
-                  <option value="probation_tracker">Probation & Onboarding Status</option>
-                </select>
-              </div>
-
-              {/* Filter 2: Period Select */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">Period</label>
-                <select
-                  value={period}
-                  onChange={(e) => setPeriod(e.target.value)}
-                  className="w-full text-xs font-medium bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#039583] shadow-2xs"
-                >
-                  <option value="Monthly">Monthly</option>
-                  <option value="Quarterly">Quarterly</option>
-                  <option value="Annual">Annual</option>
-                  <option value="Weekly">Weekly</option>
-                  <option value="Custom">Custom Range</option>
-                </select>
-              </div>
-
-              {/* Filter 3: Containing Date */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">Containing date</label>
-                <div className="relative">
-                  <input
-                    type="date"
-                    value={containingDate}
-                    onChange={(e) => setContainingDate(e.target.value)}
-                    className="w-full text-xs font-mono font-medium bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#039583] shadow-2xs"
-                  />
-                </div>
-              </div>
-
-              {/* Filter 4: Department (HRMS equivalent of Taluka) */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">Department</label>
-                <select
-                  value={selectedDept}
-                  onChange={(e) => setSelectedDept(e.target.value)}
-                  className="w-full text-xs font-medium bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#039583] shadow-2xs"
-                >
-                  <option value="ALL">All departments</option>
-                  {departments.map((d) => (
-                    <option key={d._id} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                  <option value="Engineering & Technology">Engineering & Technology</option>
-                  <option value="Product & Design">Product & Design</option>
-                  <option value="Sales & Customer Success">Sales & Customer Success</option>
-                  <option value="Finance & Compliance">Finance & Compliance</option>
-                  <option value="People Operations & HR">People Operations & HR</option>
-                </select>
-              </div>
-
-              {/* Filter 5: Work Location (HRMS equivalent of Village) */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">Work Location</label>
-                <select
-                  value={selectedLocation}
-                  onChange={(e) => setSelectedLocation(e.target.value)}
-                  className="w-full text-xs font-medium bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#039583] shadow-2xs"
-                >
-                  <option value="ALL">All locations</option>
-                  {locations.map((loc) => (
-                    <option key={loc._id} value={loc.name}>
-                      {loc.name}
-                    </option>
-                  ))}
-                  <option value="Bengaluru HQ">Bengaluru HQ</option>
-                  <option value="Mumbai Regional Office">Mumbai Regional Office</option>
-                  <option value="Delhi NCR Hub">Delhi NCR Hub</option>
-                  <option value="Remote / Hybrid">Remote / Hybrid</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Run Button matching reference screenshot */}
-            <div>
-              <button
-                onClick={handleRunReport}
-                disabled={isExecuting}
-                className="inline-flex items-center gap-2 px-6 py-2.5 bg-[#006e70] hover:bg-[#005254] text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs border border-[#005254] disabled:opacity-50"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>{isExecuting ? 'Running...' : 'Run'}</span>
-              </button>
-            </div>
-
-            {/* Download formats section matching reference screenshot */}
-            <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-2">
-                <span className="block text-xs font-bold text-slate-700">Download formats</span>
-                <div className="flex items-center gap-5 text-xs text-slate-700 font-medium">
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="downloadFormat"
-                      checked={selectedFormat === 'PDF'}
-                      onChange={() => setSelectedFormat('PDF')}
-                      className="accent-[#006e70] cursor-pointer"
-                    />
-                    <span>PDF</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="downloadFormat"
-                      checked={selectedFormat === 'Excel'}
-                      onChange={() => setSelectedFormat('Excel')}
-                      className="accent-[#006e70] cursor-pointer"
-                    />
-                    <span>Excel</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="downloadFormat"
-                      checked={selectedFormat === 'CSV'}
-                      onChange={() => setSelectedFormat('CSV')}
-                      className="accent-[#006e70] cursor-pointer"
-                    />
-                    <span>CSV</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="downloadFormat"
-                      checked={selectedFormat === 'Word'}
-                      onChange={() => setSelectedFormat('Word')}
-                      className="accent-[#006e70] cursor-pointer"
-                    />
-                    <span>Word</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Action Buttons matching reference screenshot */}
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={handleDownload}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs"
-                >
-                  <Download className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Download</span>
-                </button>
-
-                <button
-                  onClick={() => setIsShareOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-2xs"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Share</span>
-                </button>
-              </div>
-            </div>
+      {sched && (
+        <Modal title="Schedule report by email" onClose={() => setSched(null)}>
+          <div className="space-y-2 text-xs">
+            <label className="block">Frequency<select className={inputCls} value={sched.frequency} onChange={(e) => setSched({ ...sched, frequency: e.target.value })}><option>DAILY</option><option>WEEKLY</option><option>MONTHLY</option></select></label>
+            <label className="block">Recipients (HRMS user emails, comma separated)<input className={inputCls} value={sched.recipients} onChange={(e) => setSched({ ...sched, recipients: e.target.value })} /></label>
+            <p className="text-slate-500">Reports go only to HRMS users who are allowed to see this report; each gets their own scope and masking.</p>
           </div>
-
-          {/* Results Display Area */}
-          {hasRun && (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6 animate-in fade-in">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-[#006e70]" />
-                    <span>
-                      {reportType === 'headcount_summary'
-                        ? 'Programme Summary (KPIs vs Previous Period)'
-                        : reportType === 'payroll_disbursal'
-                        ? 'Monthly Payroll & CTC Disbursal Report'
-                        : reportType === 'attendance_overtime'
-                        ? 'Attendance Adherence & Overtime Ledger'
-                        : reportType === 'leave_balances'
-                        ? 'Leave Quota & Balance Statement'
-                        : reportType === 'form24q_tax'
-                        ? 'Form 24Q Statutory Tax Compliance'
-                        : 'Probation Milestone & Onboarding Status'}
-                    </span>
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
-                    <span>Period: <strong className="text-slate-800">{period}</strong></span>
-                    <span>·</span>
-                    <span>As of: <strong className="text-slate-800 font-mono">{containingDate}</strong></span>
-                    <span>·</span>
-                    <span>Department: <strong className="text-slate-800">{selectedDept === 'ALL' ? 'All departments' : selectedDept}</strong></span>
-                    <span>·</span>
-                    <span>Location: <strong className="text-slate-800">{selectedLocation === 'ALL' ? 'All locations' : selectedLocation}</strong></span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-bold">
-                    148 Records Compiled
-                  </span>
-                </div>
-              </div>
-
-              {/* KPI Summary Strip */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">Total Personnel</span>
-                  <p className="text-xl font-black text-slate-900 font-mono mt-0.5">148</p>
-                  <span className="text-[10px] text-emerald-600 font-bold">+12% vs prev period</span>
-                </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">On-Time Attendance</span>
-                  <p className="text-xl font-black text-emerald-600 font-mono mt-0.5">96.8%</p>
-                  <span className="text-[10px] text-emerald-600 font-bold">+2.4% vs prev period</span>
-                </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">Monthly CTC Outflow</span>
-                  <p className="text-xl font-black text-slate-900 font-mono mt-0.5">₹1.84 Cr</p>
-                  <span className="text-[10px] text-slate-500">Statutory Compliant</span>
-                </div>
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] uppercase font-bold text-slate-400">Probation Due Review</span>
-                  <p className="text-xl font-black text-amber-700 font-mono mt-0.5">6</p>
-                  <span className="text-[10px] text-amber-700 font-bold">Next 30 days</span>
-                </div>
-              </div>
-
-              {/* Tabular Output */}
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Emp Code</th>
-                      <th className="py-3 px-4">Employee Name</th>
-                      <th className="py-3 px-4">Department</th>
-                      <th className="py-3 px-4">Location</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Job Type</th>
-                      <th className="py-3 px-4">Annual CTC</th>
-                      <th className="py-3 px-4">Joining Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 font-medium">
-                    {mockTableData
-                      .filter((row) => selectedDept === 'ALL' || row.dept === selectedDept)
-                      .filter((row) => selectedLocation === 'ALL' || row.location === selectedLocation)
-                      .map((row) => (
-                        <tr key={row.code} className="hover:bg-slate-50 transition-colors">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{row.code}</td>
-                          <td className="py-3 px-4 text-slate-900 font-bold">{row.name}</td>
-                          <td className="py-3 px-4 text-slate-600">{row.dept}</td>
-                          <td className="py-3 px-4 text-slate-600">{row.location}</td>
-                          <td className="py-3 px-4">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              row.status === 'PERMANENT' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}>
-                              {row.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 font-semibold">{row.jobType}</td>
-                          <td className="py-3 px-4 font-mono font-bold text-slate-900">{row.ctc}</td>
-                          <td className="py-3 px-4 font-mono text-slate-500">{row.joining}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ================= TAB 2: TEMPLATES ================= */}
-      {activeTab === 'templates' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {templatesList.map((tpl) => (
-            <div
-              key={tpl.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4"
-            >
-              <div className="space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
-                  {tpl.category}
-                </span>
-                <h3 className="text-sm font-bold text-slate-900">{tpl.name}</h3>
-                <p className="text-xs text-slate-500 leading-relaxed">{tpl.description}</p>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-mono text-slate-400">Default: {tpl.defaultFormat}</span>
-                <button
-                  onClick={() => {
-                    setActiveTab('run');
-                    setReportType(tpl.id === 't2' ? 'payroll_disbursal' : tpl.id === 't3' ? 'attendance_overtime' : tpl.id === 't4' ? 'leave_balances' : tpl.id === 't5' ? 'form24q_tax' : 'headcount_summary');
-                  }}
-                  className="px-3.5 py-1.5 bg-[#006e70] hover:bg-[#005254] text-white rounded-xl text-xs font-bold transition cursor-pointer"
-                >
-                  Run Template
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* ================= TAB 3: SCHEDULES ================= */}
-      {activeTab === 'schedules' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Automated Scheduled Reports</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Recurring report dispatches to leadership and auditors</p>
-            </div>
-            <button
-              onClick={() => setToastNotice('New automated schedule modal opened.')}
-              className="px-3 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Schedule</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Report Name</th>
-                  <th className="py-3 px-4">Frequency</th>
-                  <th className="py-3 px-4">Recipients</th>
-                  <th className="py-3 px-4">Next Run Date</th>
-                  <th className="py-3 px-4">Format</th>
-                  <th className="py-3 px-4">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {schedulesList.map((sch) => (
-                  <tr key={sch.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-bold text-slate-900">{sch.reportName}</td>
-                    <td className="py-3 px-4 text-slate-600">{sch.frequency}</td>
-                    <td className="py-3 px-4 font-mono text-slate-600 truncate max-w-xs">{sch.recipients}</td>
-                    <td className="py-3 px-4 font-mono text-slate-700">{sch.nextRunDate}</td>
-                    <td className="py-3 px-4 font-mono text-slate-700 font-bold">{sch.format}</td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        sch.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-slate-100 text-slate-600'
-                      }`}>
-                        {sch.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* ================= TAB 4: GENERATED ================= */}
-      {activeTab === 'generated' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">Generated Report Archives</h3>
-              <p className="text-xs text-slate-500 mt-0.5">Historical log of generated files ready for download</p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">File Name</th>
-                  <th className="py-3 px-4">Report Type</th>
-                  <th className="py-3 px-4">Generated At</th>
-                  <th className="py-3 px-4">Generated By</th>
-                  <th className="py-3 px-4">File Size</th>
-                  <th className="py-3 px-4 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {generatedFilesList.map((file) => (
-                  <tr key={file.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-mono font-bold text-slate-900 flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-[#006e70] shrink-0" />
-                      <span>{file.fileName}</span>
-                    </td>
-                    <td className="py-3 px-4 text-slate-600">{file.reportType}</td>
-                    <td className="py-3 px-4 font-mono text-slate-500">{file.generatedAt}</td>
-                    <td className="py-3 px-4 text-slate-700">{file.generatedBy}</td>
-                    <td className="py-3 px-4 font-mono text-slate-500">{file.fileSize}</td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        onClick={() => {
-                          setToastNotice(`Downloading archived report ${file.fileName}...`);
-                        }}
-                        className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg font-bold text-[11px] transition cursor-pointer inline-flex items-center gap-1"
-                      >
-                        <Download className="w-3 h-3" />
-                        <span>Download</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Share Modal */}
-      {isShareOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Share2 className="w-4 h-4 text-[#006e70]" />
-                <span>Share Generated Report</span>
-              </h3>
-              <button onClick={() => setIsShareOpen(false)} className="p-1 text-slate-400 hover:text-slate-600 rounded-lg">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleShareSubmit} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Recipient Email Address *</label>
-                <input
-                  type="email"
-                  required
-                  placeholder="name@company.com"
-                  value={shareEmail}
-                  onChange={(e) => setShareEmail(e.target.value)}
-                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
-                />
-              </div>
-
-              <p className="text-[11px] text-slate-500">
-                A secure link with PDF/Excel download capabilities for report as of {containingDate} will be emailed.
-              </p>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsShareOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={shareSuccess}
-                  className="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                >
-                  {shareSuccess ? 'Sending...' : 'Send Report Link'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+          <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={createSchedule}>Schedule</button></div>
+        </Modal>
       )}
     </div>
   );
 };
+
+export default ReportsPage;

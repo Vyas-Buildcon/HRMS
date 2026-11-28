@@ -24,6 +24,8 @@ import { ShiftsPage } from './pages/ShiftsPage';
 import { LeavePage } from './pages/LeavePage';
 import { ExpensesPage } from './pages/ExpensesPage';
 import { PayrollPage } from './pages/PayrollPage';
+import { FinancePage } from './pages/FinancePage';
+import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { TaxPage } from './pages/TaxPage';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { PoshPage } from './pages/PoshPage';
@@ -34,6 +36,7 @@ import { RecruitmentPage } from './pages/RecruitmentPage';
 import { HrRequestsPage } from './pages/HrRequestsPage';
 import { FullFinalPage } from './pages/FullFinalPage';
 import { ExitManagementPage } from './pages/ExitManagementPage';
+import { ResignationPage } from './pages/ResignationPage';
 import { IncomeTaxCalculatorPage } from './pages/IncomeTaxCalculatorPage';
 import { SalaryArrearPage } from './pages/SalaryArrearPage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -58,7 +61,7 @@ const TAB_ALIASES: Record<string, string> = {
 
 /** Page titles shown in the navbar, keyed by canonical tab ID. */
 const SECTION_TITLES: Record<string, string> = {
-  dashboard: 'Vyas',
+  dashboard: 'vetan.ai',
   employees: 'Employees Directory',
   employee_detail: 'Employee Profile',
   organization: 'Organization & Departments',
@@ -71,6 +74,7 @@ const SECTION_TITLES: Record<string, string> = {
   leave: 'Leave Management',
   expenses: 'Expense Claims',
   payroll: 'Payroll Management',
+  finance: 'Finance & Accounting',
   assets: 'Allocated Assets',
   tax: 'Tax & Deductions',
   policies: 'Company Policies',
@@ -82,6 +86,7 @@ const SECTION_TITLES: Record<string, string> = {
   hr_requests: 'HR Service Desk',
   full_final: 'Full & Final Settlement',
   exit_management: 'Exit Management',
+  resignation: 'My Resignation',
   income_tax_calculator: 'Income Tax Calculator',
   salary_arrears: 'Salary Arrears',
   reports: 'Structured HR Reports',
@@ -105,6 +110,7 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   leave: LeavePage,
   expenses: ExpensesPage,
   payroll: PayrollPage,
+  finance: FinancePage,
   assets: AssetsPage,
   tax: TaxPage,
   policies: PoliciesPage,
@@ -116,6 +122,7 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   hr_requests: HrRequestsPage,
   full_final: FullFinalPage,
   exit_management: ExitManagementPage,
+  resignation: ResignationPage,
   income_tax_calculator: IncomeTaxCalculatorPage,
   salary_arrears: SalaryArrearPage,
   reports: ReportsPage,
@@ -165,11 +172,11 @@ function MainApp() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center font-sans">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-black text-lg animate-pulse">
+          <div className="w-10 h-10 rounded-xl bg-primary text-white flex items-center justify-center font-black text-lg animate-pulse">
             V
           </div>
           <p className="text-xs font-semibold text-slate-500 font-mono">
-            Initializing Vyas...
+            Initializing vetan.ai...
           </p>
         </div>
       </div>
@@ -201,6 +208,10 @@ function MainApp() {
         onNavigateToRegisterCompany={() => setAuthView('register-company')}
       />
     );
+  }
+
+  if (user.mustChangePassword) {
+    return <ChangePasswordPage />;
   }
 
   if (user.role === 'ADMIN' && user.orgSetupCompleted === false) {
@@ -255,6 +266,9 @@ function MainApp() {
     if (activeTab === 'audit_logs') {
       return <AuditLogsPage onNavigateTab={handleSelectTab} />;
     }
+    if (activeTab === 'lifecycle') {
+      return <LifecyclePage onNavigateTab={handleSelectTab} />;
+    }
     if (activeTab === 'employees') {
       return <EmployeesPage onSelectEmployee={handleSelectEmployee} />;
     }
@@ -285,7 +299,9 @@ function MainApp() {
     <BaseLayout
       activeTab={
         activeTab === 'employee_detail'
-          ? 'employees'
+          ? selectedEmployeeId && selectedEmployeeId === user.employee?._id
+            ? 'profile'
+            : 'employees'
           : activeTab === 'roles_permissions' && SETTINGS_ADMIN_ROLES.includes(user.role)
           ? 'settings'
           : activeTab

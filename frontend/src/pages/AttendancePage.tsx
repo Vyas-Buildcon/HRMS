@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { isReadOnlyRole } from '../utils/access';
 import { useAuth } from '../context/AuthContext';
 import { attendanceService } from '../services/attendanceService';
 import { AttendanceRecord, AttendanceStats } from '../types/attendance';
@@ -15,8 +16,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import { GeofenceD3Summary } from '../components/common/GeofenceD3Summary';
-import { exportToExcel, exportToPdf } from '../utils/exportUtils';
-import { ExportButtons } from '../components/common/ExportButtons';
+import { AttendanceWorkflow } from '../components/attendance/AttendanceWorkflow';
 
 type GPSLocation = {
   latitude: number;
@@ -26,6 +26,7 @@ type GPSLocation = {
 
 export const AttendancePage: React.FC = () => {
   const { user } = useAuth();
+  const canPunch = !!(user?.employee || user?.employeeId) && !isReadOnlyRole(user?.role);
 
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [stats, setStats] = useState<AttendanceStats>({
@@ -294,55 +295,12 @@ export const AttendancePage: React.FC = () => {
     );
   });
 
-  const handleExportExcel = () => {
-    exportToExcel(
-      filteredRecords,
-      'Attendance_Overtime_Report',
-      'Attendance',
-      [
-        { header: 'Employee Code', key: 'employeeCode' },
-        { header: 'Employee Name', key: 'employeeName' },
-        { header: 'Department', key: 'department' },
-        { header: 'Date', key: 'date' },
-        { header: 'Shift Name', key: 'shiftName' },
-        { header: 'Check In', key: (r) => r.checkInTime || 'N/A' },
-        { header: 'Check Out', key: (r) => r.checkOutTime || 'N/A' },
-        { header: 'Effective Hours', key: 'effectiveWorkingHours' },
-        { header: 'Overtime Hours', key: 'overtimeHours' },
-        { header: 'Extra Salary Credit', key: (r) => r.extraDayCredit ? `+${r.extraDayCredit} day` : '0' },
-        { header: 'Status', key: 'status' },
-      ]
-    );
-  };
 
-  const handleExportPdf = () => {
-    const headers = ['Code', 'Name', 'Department', 'Date', 'Shift', 'In', 'Out', 'Hours', 'OT', 'Credit', 'Status'];
-    const rows = filteredRecords.map((r) => [
-      r.employeeCode,
-      r.employeeName,
-      r.department,
-      r.date,
-      r.shiftName,
-      r.checkInTime || '-',
-      r.checkOutTime || '-',
-      r.effectiveWorkingHours ? `${r.effectiveWorkingHours.toFixed(1)}h` : '-',
-      r.overtimeHours ? `${r.overtimeHours.toFixed(1)}h` : '0h',
-      r.extraDayCredit ? `+${r.extraDayCredit}` : '0',
-      r.status,
-    ]);
-    exportToPdf(
-      'Attendance & Overtime Timesheet Report',
-      headers,
-      rows,
-      'Attendance_Overtime_Report',
-      `Exported ${filteredRecords.length} attendance records`
-    );
-  };
 
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="bg-[#023b77] text-white p-6 rounded-2xl border border-[#039583]/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
             Attendance & Overtime Management
@@ -350,13 +308,9 @@ export const AttendancePage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <ExportButtons
-            onExportExcel={handleExportExcel}
-            onExportPdf={handleExportPdf}
-          />
           <button
             onClick={fetchAttendance}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-semibold transition border border-[#039583]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-semibold transition border border-accent"
           >
             Refresh Timesheet
           </button>
@@ -377,10 +331,12 @@ export const AttendancePage: React.FC = () => {
       )}
 
       {/* Clock-In Widget, 2x2 Metric Cards & Geofence in the Same Row */}
-      <div className={`grid grid-cols-1 ${user?.role === 'EMPLOYEE' ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-6 items-stretch`}>
-        {/* Column 1: Clock-In / Check-Out Widget (EMPLOYEE ROLE ONLY) */}
-        {user?.role === 'EMPLOYEE' && (
-          <div className="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-6 shadow-md flex flex-col justify-between space-y-5 h-full">
+      <AttendanceWorkflow />
+
+      <div className={`grid grid-cols-1 ${canPunch ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-6 items-stretch`}>
+        {/* Column 1: Clock-In / Check-Out Widget (anyone with an employee record, except read-only roles) */}
+        {canPunch && (
+          <div className="bg-navy text-white rounded-2xl p-6 flex flex-col justify-between space-y-5 h-full">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -465,6 +421,7 @@ export const AttendancePage: React.FC = () => {
 
             {/* Action Button */}
             <button
+              hidden={isReadOnlyRole(user?.role)}
               onClick={handleCheckInToggle}
               disabled={isClocking}
               className={`w-full py-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-sm cursor-pointer ${
@@ -596,7 +553,7 @@ export const AttendancePage: React.FC = () => {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+            className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/25"
           >
             <option value="ALL">All Statuses</option>
             <option value="PRESENT">Present</option>
@@ -614,7 +571,7 @@ export const AttendancePage: React.FC = () => {
             placeholder="Search employee, code, or date..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-900"
+            className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
           />
         </div>
       </div>
@@ -644,7 +601,7 @@ export const AttendancePage: React.FC = () => {
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] tracking-wider font-mono">
                   <th className="py-3.5 px-4">Date & Shift</th>
 
-                  {(user?.role === 'ADMIN') && (
+                  {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                     <th className="py-3.5 px-4">Employee</th>
                   )}
 
@@ -683,7 +640,7 @@ export const AttendancePage: React.FC = () => {
                       )}
                     </td>
 
-                    {(user?.role === 'ADMIN') && (
+                    {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                       <td className="py-3 px-4">
                         <span className="font-bold text-slate-900 block">
                           {r.employeeName}
@@ -746,7 +703,7 @@ export const AttendancePage: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4 text-right">
-                      {(user?.role === 'ADMIN') && (
+                      {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                         <button
                           onClick={() => {
                             setRegularizeRecord(r);
@@ -875,7 +832,7 @@ export const AttendancePage: React.FC = () => {
                     })
                   }
                   required
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                 />
               </div>
 
@@ -890,7 +847,7 @@ export const AttendancePage: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold shadow-xs"
+                  className="px-4 py-2 bg-slate-900 hover:bg-primary-hover text-white rounded-xl text-xs font-semibold shadow-xs"
                 >
                   Confirm Regularization
                 </button>

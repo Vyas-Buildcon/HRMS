@@ -153,32 +153,32 @@ SEC80C_KEYS = [
 
 
 def default_inputs() -> dict:
-    """The example employee from the workbook (Rahul Sharma, EMP001)."""
+    """Blank inputs; the form is filled from the selected employee or by hand."""
     ctc = {key: 0 for key, _, _ in CTC_COMPONENTS}
     ctc.update({
-        "basic": 900000, "hra": 360000, "special": 431600, "lta": 50000, "childrenEducation": 72000,
-        "telephone": 24000, "books": 12000, "meal": 105600, "gift": 10000, "bonus": 100000,
-        "employerNps": 90000, "employerPf": 108000, "gratuityProvision": 43290, "insurance": 15000,
+        "basic": 0, "hra": 0, "special": 0, "lta": 0, "childrenEducation": 0,
+        "telephone": 0, "books": 0, "meal": 0, "gift": 0, "bonus": 0,
+        "employerNps": 0, "employerPf": 0, "gratuityProvision": 0, "insurance": 0,
     })
     sec80c = {key: 0 for key, _ in SEC80C_KEYS}
-    sec80c.update({"pfEmployee": 108000, "ppf": 50000, "lifeInsurance": 20000})
+    sec80c.update({"pfEmployee": 0, "ppf": 0, "lifeInsurance": 0})
     return {
-        "employee": {"name": "Rahul Sharma", "code": "EMP001", "pan": "ABCDE1234F"},
+        "employee": {"name": "", "code": "", "pan": ""},
         "regime": "OLD",
         "ageCategory": "BELOW_60",
         "employerType": "NON_GOVT",
-        "city": "Pune",
+        "city": "",
         "monthsEmployed": 12,
-        "monthsRemaining": 6,
+        "monthsRemaining": 0,
         "tdsDeducted": 0,
-        "professionalTax": 2500,
-        "otherIncome": {"savingsInterest": 8000, "depositInterest": 0, "otherSources": 0, "houseProperty": 0, "previousEmployerSalary": 0},
+        "professionalTax": 0,
+        "otherIncome": {"savingsInterest": 0, "depositInterest": 0, "otherSources": 0, "houseProperty": 0, "previousEmployerSalary": 0},
         "ctc": ctc,
         "retirement": {"gratuityReceived": 0, "gratuityExemptFormula": 0, "leaveEncashment": 0, "leaveEncashmentExemptFormula": 0, "profitsInLieu": 0},
         "exemptions": {
-            "rentPaid": 300000, "rentMonths": 12, "ltaFare": 40000, "ceaChildren": 2, "hostelChildren": 0,
+            "rentPaid": 0, "rentMonths": 12, "ltaFare": 0, "ceaChildren": 0, "hostelChildren": 0,
             "isDivyang": False, "transportDailyAllowance": False, "otherPrescribedMonthlyLimit": 0,
-            "spendConveyance": 0, "spendTravel": 0, "spendDailyAllowance": 0, "spendBooks": 12000,
+            "spendConveyance": 0, "spendTravel": 0, "spendDailyAllowance": 0, "spendBooks": 0,
             "spendUniform": 0, "spendHelper": 0, "spendAcademic": 0,
         },
         "perquisites": {
@@ -186,7 +186,7 @@ def default_inputs() -> dict:
             "furnitureCost": 0, "furnitureHire": 0, "rentRecovered": 0,
             "carProvidedBy": "NONE", "carEngine": "SMALL", "carUsage": "MIXED", "carRunningBorneBy": "EMPLOYER",
             "chauffeur": False, "carMonths": 12, "carCost": 0, "carRunningExpense": 0, "carRecovered": 0,
-            "telephoneBills": 24000, "meals": 528,
+            "telephoneBills": 0, "meals": 0,
             "loanAmount": 0, "loanAvgOutstanding": 0, "loanSbiRate": 0.09, "loanChargedRate": 0, "loanMedical": False, "loanMonths": 12,
             "educationCostPerChild": 0, "educationChildren": 0, "educationMonths": 12,
             "esopShares": 0, "esopFmv": 0, "esopExercisePrice": 0,
@@ -194,9 +194,9 @@ def default_inputs() -> dict:
         },
         "deductions": {
             **sec80c,
-            "pension80CCC": 0, "nps80CCD1": 0, "nps80CCD1B": 50000, "agniveerOwn": 0,
-            "selfSenior": False, "healthSelf": 20000, "checkupSelf": 0,
-            "parentsSenior": True, "healthParents": 35000, "checkupParents": 0,
+            "pension80CCC": 0, "nps80CCD1": 0, "nps80CCD1B": 0, "agniveerOwn": 0,
+            "selfSenior": False, "healthSelf": 0, "checkupSelf": 0,
+            "parentsSenior": False, "healthParents": 0, "checkupParents": 0,
             "disabledDependant": "NONE", "ddbAmount": 0, "ddbReimbursed": 0, "ddbSenior": False, "selfDisability": "NONE",
             "educationLoanInterest": 0, "homeLoan80EE": 0, "homeLoan80EEA": 0, "evLoan": 0, "politicalDonation": 0,
             "rentNoHra": 0, "donation100": 0, "donation50": 0, "donation100Limited": 0, "donation50Limited": 0,

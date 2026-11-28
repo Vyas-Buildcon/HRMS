@@ -1,4 +1,5 @@
 import React from 'react';
+import logoImage from '../../assets/image/vetanai-logo.jpeg';
 
 export interface VetanLogoProps {
   className?: string;
@@ -17,6 +18,7 @@ export const VetanLogo: React.FC<VetanLogoProps> = ({
   subtitleText = '',
   theme = 'auto',
 }) => {
+  // Sizing scale with prominent dimensions
   const dimensions = {
     xs: { imgH: 26, iconBox: 28, text: 'text-xs', sub: 'text-[9px]' },
     sm: { imgH: 34, iconBox: 38, text: 'text-sm font-black', sub: 'text-[10px]' },
@@ -26,73 +28,69 @@ export const VetanLogo: React.FC<VetanLogoProps> = ({
   };
 
   const dim = dimensions[size] || dimensions.md;
-  const isDark = theme === 'dark';
-  const markClass = `inline-flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#039583] to-[#023b77] font-black text-white shadow-sm ${dim.text}`;
 
+  // Icon only variant
   if (variant === 'icon') {
     return (
       <div
         className={`inline-flex items-center justify-center rounded-xl bg-white/95 border border-slate-200/80 shadow-xs p-1.5 transition-transform duration-200 hover:scale-105 ${className}`}
         style={{ width: dim.iconBox, height: dim.iconBox }}
-        title="Vyas"
+        title="vetan.ai"
       >
-        <span aria-label="Vyas" className={`${markClass} h-full w-full`}>V</span>
+        <img
+          src={logoImage}
+          alt="vetan.ai"
+          referrerPolicy="no-referrer"
+          className="object-contain w-full h-full drop-shadow-xs"
+        />
       </div>
     );
   }
 
+  // Direct image variant (clean transparent full logo)
   if (variant === 'image') {
     return (
-      <span className={`inline-flex items-center font-black tracking-tight text-[#023b77] ${dim.text} ${className}`}>
-        Vyas
-      </span>
+      <div className={`inline-flex items-center justify-center ${className}`}>
+        <img
+          src={logoImage}
+          alt="vetan.ai"
+          referrerPolicy="no-referrer"
+          className="object-contain filter drop-shadow-xs transition-transform duration-200 hover:scale-[1.02]"
+          style={{ height: dim.imgH, maxWidth: '100%' }}
+        />
+      </div>
     );
   }
 
+  // Horizontal variant: Full supplied logo image
   if (variant === 'horizontal') {
     return (
-      <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
-        <span
-          aria-hidden="true"
-          className={markClass}
-          style={{ width: dim.iconBox, height: dim.iconBox }}
-        >
-          V
-        </span>
-        <div className="flex flex-col leading-tight">
-          <span
-            className={`font-black tracking-tight ${dim.text} ${
-              isDark ? 'text-white' : 'text-[#023b77]'
-            }`}
-          >
-            Vyas
-          </span>
-          {showSubtitle && subtitleText && (
-            <span
-              className={`font-semibold tracking-wider uppercase ${dim.sub} ${
-                isDark ? 'text-slate-300' : 'text-slate-500'
-              }`}
-            >
-              {subtitleText}
-            </span>
-          )}
-        </div>
+      <div className={`inline-flex items-center select-none ${className}`}>
+        <img
+          src={logoImage}
+          alt="vetan.ai"
+          referrerPolicy="no-referrer"
+          className="object-contain shrink-0 filter drop-shadow-xs transition-transform duration-200 hover:scale-[1.02]"
+          style={{ height: dim.imgH, maxWidth: '100%' }}
+        />
       </div>
     );
   }
 
+  // Full stacked variant (default)
   return (
     <div className={`inline-flex flex-col items-center justify-center gap-1.5 ${className}`}>
-      <div className="flex items-center gap-2">
-        <span aria-hidden="true" className={markClass} style={{ width: dim.iconBox, height: dim.iconBox }}>
-          V
-        </span>
-        <span className={`font-black tracking-tight ${isDark ? 'text-white' : 'text-[#023b77]'} ${dim.text}`}>
-          Vyas
-        </span>
+      <div className="flex items-center">
+        <img
+          src={logoImage}
+          alt="vetan.ai"
+          referrerPolicy="no-referrer"
+          className="object-contain rounded-lg transition-transform duration-200 hover:scale-[1.02] filter drop-shadow-xs shrink-0"
+          style={{ height: dim.imgH, maxWidth: '100%' }}
+        />
       </div>
       {showSubtitle && subtitleText && (
-        <span className="text-[11px] font-bold tracking-widest text-[#039583] uppercase mt-0.5">
+        <span className="text-[11px] font-bold tracking-widest text-accent uppercase mt-0.5">
           {subtitleText}
         </span>
       )}

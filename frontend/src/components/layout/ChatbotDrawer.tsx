@@ -28,7 +28,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
     {
       id: 'welcome',
       sender: 'assistant',
-      text: `Hello ${user?.firstName || 'there'}! I am your Vyas HR Assistant. I can help answer questions regarding company policies, leave guidelines, working hours, benefits, and HR procedures.`,
+      text: `Hello ${user?.firstName || 'there'}! I am your vetan.ai HR Assistant. I can help answer questions regarding company policies, leave guidelines, working hours, benefits, and HR procedures.`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -218,7 +218,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
               </div>
               <div>
                 <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                  <span>Vyas HR Assistant</span>
+                  <span>vetan.ai HR Assistant</span>
                   <span className="inline-flex items-center gap-1 text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded-full font-medium">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     Online
@@ -244,7 +244,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
                 <div
                   className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
                     m.sender === 'user'
-                      ? 'bg-slate-900 text-white rounded-br-none'
+                      ? 'bg-primary text-white rounded-br-none'
                       : m.ticketCreated
                       ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 rounded-bl-none shadow-xs'
                       : m.noPolicyFound
@@ -340,7 +340,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
             <button
               type="submit"
               disabled={!input.trim() || isLoading}
-              className="p-1.5 bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+              className="p-1.5 bg-primary text-white rounded-lg hover:bg-primary-hover disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
             </button>

@@ -20,14 +20,9 @@ from app.utils.jsutil import clean_num, is_finite_number, js_round
 
 OFFICE_RADIUS_KM = 0.5
 
-# Approximate coordinates - please verify / replace with your exact office pins.
-DEFAULT_OFFICES = [
-    {"match": "pune", "name": "Pune Corporate HQ (Office No. 102, Mantri Alpine, Bavdhan, Pune, Maharashtra 411021)", "latitude": 18.5524, "longitude": 73.8926},
-    {"match": "bengaluru", "name": "Bengaluru HQ (Prestige Tech Park)", "latitude": 12.9373, "longitude": 77.6969},
-    {"match": "mumbai", "name": "Mumbai Financial Hub (BKC)", "latitude": 19.0669, "longitude": 72.8696},
-    {"match": "hyderabad", "name": "Hyderabad Tech Center (HITEC City)", "latitude": 17.4435, "longitude": 78.3772},
-    {"match": "delhi", "name": "Delhi NCR Cyber City", "latitude": 28.4950, "longitude": 77.0890},
-]
+# Offices come only from OFFICE_COORDS (backend/.env). With none configured there is no geofence:
+# distances are unknown and every punch counts as inside the office.
+DEFAULT_OFFICES: list = []
 
 
 def _load_offices() -> list:
@@ -54,7 +49,9 @@ def _load_offices() -> list:
 OFFICES = _load_offices()
 
 
-def find_office_for_location(employee_location: Optional[str] = None) -> dict:
+def find_office_for_location(employee_location: Optional[str] = None) -> Optional[dict]:
+    if not OFFICES:
+        return None
     text = (employee_location or "").lower()
     for o in OFFICES:
         if o["match"] and o["match"] in text:
@@ -85,9 +82,11 @@ def is_valid_fix(g: Any) -> bool:
 def distance_from_office(fix: dict, employee_location: Optional[str] = None) -> dict:
     """Distance (km, 3 dp) from the employee's office for one GPS fix."""
     office = find_office_for_location(employee_location)
+    if office is None:
+        return {"office": None, "km": None}
     km = distance_km(fix["latitude"], fix["longitude"], office["latitude"], office["longitude"])
     return {"office": office, "km": clean_num(js_round(km * 1000) / 1000)}
 
 
-def is_within_office(km: float) -> bool:
-    return km <= OFFICE_RADIUS_KM
+def is_within_office(km: Optional[float]) -> bool:
+    return km is None or km <= OFFICE_RADIUS_KM

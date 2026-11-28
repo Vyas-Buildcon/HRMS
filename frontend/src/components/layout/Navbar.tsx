@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { Role } from '../../types/auth';
-import { Bell, LogOut, ChevronDown } from 'lucide-react';
+import { Bell, LogOut, ChevronDown, UserCircle } from 'lucide-react';
 import { VetanLogo } from '../common/anusyuti_logo';
 
 interface NavbarProps {
@@ -10,14 +10,16 @@ interface NavbarProps {
   currentSectionTitle?: string;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   onOpenNotifications,
   unreadCount = 2,
-  currentSectionTitle = 'Vyas',
+  currentSectionTitle = 'vetan.ai.',
   isSidebarOpen,
   onToggleSidebar,
+  onOpenProfile,
 }) => {
   const { user, logout } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -31,7 +33,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'ADMIN_2':
         return 'bg-violet-500/20 text-violet-200 border-violet-400/40 shadow-xs';
       case 'HR':
-        return 'bg-teal-500/20 text-teal-200 border-teal-400/40 shadow-xs';
+        return 'bg-brand-500/20 text-brand-200 border-brand-400/40 shadow-xs';
       case 'FINANCE':
         return 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40 shadow-xs';
       case 'ACCOUNTS':
@@ -74,7 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="h-16 bg-[#023b77] border-b border-[#039583]/40 sticky top-0 z-30 px-6 flex items-center justify-between text-white shadow-md">
+    <header className="h-16 bg-primary border-b border-white/10 sticky top-0 z-30 px-6 flex items-center justify-between text-white">
       {/* Zone 1: Logo (toggles sidebar) & Current Breadcrumb */}
       <div className="flex items-center gap-4">
         <button
@@ -84,7 +86,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           title={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
           className="flex items-center gap-3 group cursor-pointer focus:outline-none"
         >
-          <div className="bg-white px-3 py-1.5 rounded-xl shadow-md border border-slate-200/90 flex items-center justify-center group-hover:ring-2 group-hover:ring-[#039583] transition">
+          <div className="bg-white px-3 py-1.5 rounded-xl shadow-md border border-slate-200/90 flex items-center justify-center group-hover:ring-2 group-hover:ring-accent transition">
             <VetanLogo size="sm" variant="horizontal" theme="light" />
           </div>
         </button>
@@ -103,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         >
           <Bell className="w-4 h-4" />
           {unreadCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-[#039583] rounded-full animate-pulse" />
+            <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-primary rounded-full animate-pulse" />
           )}
         </button>
 
@@ -114,7 +116,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => setIsProfileOpen(!isProfileOpen)}
             className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-white/10 transition-colors cursor-pointer border border-transparent hover:border-white/10"
           >
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#039583] to-[#023b77] text-white font-bold text-xs flex items-center justify-center shadow-xs ring-2 ring-white/20">
+            <div className="w-9 h-9 rounded-xl bg-accent text-white font-bold text-xs flex items-center justify-center shadow-xs ring-2 ring-white/20">
               {user ? `${user.firstName[0]}${user.lastName[0]}` : 'U'}
             </div>
             <div className="text-left hidden lg:block">
@@ -153,6 +155,18 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
 
               <div className="px-2 pt-2">
+                {onOpenProfile && (
+                  <button
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-primary-subtle hover:text-primary rounded-lg transition-colors cursor-pointer"
+                  >
+                    <UserCircle className="w-4 h-4" />
+                    My Profile
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setIsProfileOpen(false);

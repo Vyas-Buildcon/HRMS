@@ -26,15 +26,15 @@ MAX_COMPONENTS = 10
 
 
 def default_inputs() -> dict:
-    """The example from the workbook."""
+    """Blank inputs (statutory rates and ceilings kept)."""
     return {
-        "employeeCode": "EMP1001",
-        "employeeName": "Sample Employee",
+        "employeeCode": "",
+        "employeeName": "",
         "arrearType": "REVISION",
         "payrollMonth": "2026-10-01",
         "cutoffDay": 20,
-        "dateOfJoining": "2024-03-15",
-        "effectiveDate": "2026-08-01",
+        "dateOfJoining": "",
+        "effectiveDate": "",
         "payDaysBasis": "CALENDAR",
         "pfRate": 0.12,
         "pfWageCeiling": 25000,
@@ -42,10 +42,7 @@ def default_inputs() -> dict:
         "esicRate": 0.0325,
         "esicWageCeiling": 21000,
         "components": [
-            {"name": "Basic Salary", "old": 12000, "revised": 13000, "pfWage": True, "esicWage": True},
-            {"name": "DA", "old": 3000, "revised": 3500, "pfWage": True, "esicWage": True},
-            {"name": "HRA", "old": 4000, "revised": 4500, "pfWage": False, "esicWage": True},
-            {"name": "Special Allowance", "old": 1000, "revised": 1500, "pfWage": True, "esicWage": True},
+            {"name": "Basic Salary", "old": 0, "revised": 0, "pfWage": True, "esicWage": True},
         ],
     }
 

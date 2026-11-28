@@ -3,7 +3,6 @@ import { request } from '../../services/api';
 import {
   Shield,
   Plus,
-  Check,
   X,
   Edit2,
   Trash2,
@@ -152,7 +151,6 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
   const [activeRoleKey, setActiveRoleKey] = useState<string>('ADMIN');
   const [editModalRole, setEditModalRole] = useState<RoleData | null>(null);
   const [isAddRoleModalOpen, setIsAddRoleModalOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'cards' | 'matrix'>('cards');
 
   // Form states
   const [roleName, setRoleName] = useState('');
@@ -271,7 +269,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
   return (
     <div className="space-y-6">
       {/* Subheader banner */}
-      <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-primary text-white p-5 rounded-2xl border border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
@@ -290,25 +288,6 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
         </div>
 
         <div className="flex items-center gap-3 self-start md:self-auto">
-          <div className="bg-slate-800 p-1 rounded-xl border border-slate-700 flex items-center gap-1">
-            <button
-              onClick={() => setViewMode('cards')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                viewMode === 'cards' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Role Cards
-            </button>
-            <button
-              onClick={() => setViewMode('matrix')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                viewMode === 'matrix' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Access Matrix
-            </button>
-          </div>
-
           {!readOnly && (
             <button
               onClick={handleOpenAddModal}
@@ -326,7 +305,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
           <div className="w-8 h-8 border-2 border-slate-900 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
           <p className="text-xs text-slate-500 font-mono">Loading RBAC roles & access map...</p>
         </div>
-      ) : viewMode === 'cards' ? (
+      ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Roles Selector Sidebar */}
           <div className="lg:col-span-4 space-y-3">
@@ -343,7 +322,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                       onClick={() => setActiveRoleKey(r.key)}
                       className={`p-3.5 rounded-xl border transition-all cursor-pointer ${
                         isActive
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                          ? 'bg-primary text-white border-primary shadow-sm'
                           : 'bg-slate-50 hover:bg-slate-100 text-slate-900 border-slate-200'
                       }`}
                     >
@@ -395,7 +374,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-slate-900 text-white">
+                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded bg-primary text-white">
                       {activeRole.key}
                     </span>
                     {activeRole.isSystemRole ? (
@@ -416,7 +395,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                 <div className="flex items-center gap-2 self-start sm:self-auto">
                   <button
                     onClick={() => handleOpenEditModal(activeRole)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-primary-hover text-white font-bold text-xs rounded-xl transition-colors cursor-pointer"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
                     <span>Edit Permissions</span>
@@ -497,65 +476,6 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
             </div>
           )}
         </div>
-      ) : (
-        /* Full Access Matrix View */
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">Comprehensive Role Permission Matrix</h3>
-              <p className="text-xs text-slate-500">Cross-role permission comparison for auditing access controls</p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase">
-                  <th className="py-3.5 px-4 sticky left-0 bg-slate-100 z-10 w-64">Permission Capability</th>
-                  {roles.map((r) => (
-                    <th key={r.key} className="py-3.5 px-3 text-center min-w-[110px]">
-                      <div className="font-bold text-slate-900 font-mono text-xs">{r.key}</div>
-                      <div className="text-[10px] font-normal text-slate-500 truncate max-w-[120px] mx-auto">{r.name}</div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
-                {Object.entries(PERMISSION_GROUPS).map(([grpKey, grp]) => (
-                  <React.Fragment key={grpKey}>
-                    <tr className="bg-slate-900 text-white font-sans font-bold text-xs">
-                      <td colSpan={roles.length + 1} className="py-2.5 px-4">
-                        {grp.label}
-                      </td>
-                    </tr>
-                    {grp.perms.map((p) => (
-                      <tr key={p.key} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-4 font-sans text-slate-800 font-medium sticky left-0 bg-white shadow-2xs">
-                          <div>{p.label}</div>
-                          <div className="text-[10px] font-mono text-slate-400">{p.key}</div>
-                        </td>
-                        {roles.map((r) => {
-                          const hasPerm = r.permissions.includes(p.key);
-                          return (
-                            <td key={r.key} className="py-2.5 px-3 text-center">
-                              {hasPerm ? (
-                                <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-700">
-                                  <Check className="w-3.5 h-3.5" />
-                                </span>
-                              ) : (
-                                <span className="text-slate-300 font-sans text-xs">-</span>
-                              )}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    ))}
-                  </React.Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
       )}
 
       {/* Add / Edit Role Modal */}
@@ -612,7 +532,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                       }
                     }}
                     placeholder="e.g. Payroll Auditor / Recruiter"
-                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary/25"
                   />
                 </div>
 
@@ -625,7 +545,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                     value={roleKeyInput}
                     onChange={(e) => setRoleKeyInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '_'))}
                     placeholder="RECRUITER"
-                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono uppercase focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900 disabled:opacity-60"
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono uppercase focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary/25 disabled:opacity-60"
                   />
                 </div>
               </div>
@@ -637,7 +557,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                   value={roleDesc}
                   onChange={(e) => setRoleDesc(e.target.value)}
                   placeholder="Summarize the core functional access and scope of this role..."
-                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary/25"
                 />
               </div>
 
@@ -729,7 +649,7 @@ export const RbacRolesTab: React.FC<RbacRolesTabProps> = ({ readOnly = false }) 
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-6 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl cursor-pointer disabled:opacity-50"
+                  className="px-6 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : 'Save Role & Permissions'}
                 </button>

@@ -2,8 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { modulesService } from '../services/modulesService';
 import { PoshCase } from '../types/modules';
-import { exportToExcel, exportToPdf } from '../utils/exportUtils';
-import { ExportButtons } from '../components/common/ExportButtons';
 import {
   ShieldAlert,
   ShieldCheck,
@@ -47,7 +45,7 @@ export const PoshPage: React.FC = () => {
   const [stageNotes, setStageNotes] = useState('');
 
   // Enforce Rule 21: Highly confidential, not visible to managers or employees
-  if (user?.role !== 'ADMIN' && user?.role !== 'HR') {
+  if (!['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '')) {
     return (
       <div className="min-h-[400px] flex flex-col items-center justify-center p-8 bg-white rounded-2xl border border-slate-200 text-center">
         <Lock className="w-12 h-12 text-rose-500 mb-3" />
@@ -125,47 +123,12 @@ export const PoshPage: React.FC = () => {
     'CLOSED',
   ];
 
-  const handleExportExcel = () => {
-    exportToExcel(
-      cases,
-      'POSH_Governance_Report',
-      'POSHCases',
-      [
-        { header: 'Case Number', key: 'caseNumber' },
-        { header: 'Complainant', key: 'complainantName' },
-        { header: 'Respondent', key: 'respondentName' },
-        { header: 'Stage', key: 'stage' },
-        { header: 'Incident Date', key: 'incidentDate' },
-        { header: 'Reported Date', key: 'reportedDate' },
-        { header: 'Status', key: 'status' },
-      ]
-    );
-  };
 
-  const handleExportPdf = () => {
-    const headers = ['Case No', 'Complainant', 'Respondent', 'Stage', 'Incident Date', 'Reported Date', 'Status'];
-    const rows = cases.map((c) => [
-      c.caseNumber,
-      c.complainantName,
-      c.respondentName,
-      c.stage,
-      c.incidentDate,
-      c.reportedDate,
-      c.status,
-    ]);
-    exportToPdf(
-      'Internal Complaints Committee (ICC) & POSH Cases Governance Audit Report',
-      headers,
-      rows,
-      'POSH_Governance_Report',
-      `Exported ${cases.length} confidential ICC grievance case dossiers`
-    );
-  };
 
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900 text-white p-6 rounded-2xl shadow-md">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-primary text-white p-6 rounded-2xl shadow-md">
         <div>
           <div className="flex items-center gap-2 mb-1.5">
             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1">
@@ -182,10 +145,6 @@ export const PoshPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <ExportButtons
-            onExportExcel={handleExportExcel}
-            onExportPdf={handleExportPdf}
-          />
           <button
             onClick={() => setIsLogOpen(true)}
             className="inline-flex items-center gap-2 px-4 py-2 bg-white text-slate-900 hover:bg-slate-100 font-semibold text-xs shadow-sm transition-all shrink-0 cursor-pointer rounded-xl"
@@ -273,7 +232,7 @@ export const PoshPage: React.FC = () => {
                   onClick={() => setSelectedCase(c)}
                   className={`p-5 rounded-2xl border transition-all cursor-pointer ${
                     isSelected
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-md'
+                      ? 'bg-primary text-white border-primary shadow-md'
                       : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 shadow-xs'
                   }`}
                 >
@@ -354,7 +313,7 @@ export const PoshPage: React.FC = () => {
                         key={st}
                         className={`p-2 rounded-lg text-[9px] font-bold tracking-tighter uppercase transition-all ${
                           isDone
-                            ? 'bg-slate-900 text-white shadow-xs'
+                            ? 'bg-primary text-white shadow-xs'
                             : 'text-slate-400'
                         }`}
                       >
@@ -391,7 +350,7 @@ export const PoshPage: React.FC = () => {
                     placeholder="Enter formal findings, witness recording references, or committee recommendations..."
                     value={stageNotes}
                     onChange={(e) => setStageNotes(e.target.value)}
-                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900"
+                    className="w-full text-xs p-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/25"
                   />
                   <div className="flex justify-end gap-2">
                     {selectedCase.stage !== 'ACTION_TAKEN' && (
@@ -402,7 +361,7 @@ export const PoshPage: React.FC = () => {
                             handleAdvanceStage(selectedCase._id, stagesOrder[nextIdx]);
                           }
                         }}
-                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs shadow-xs"
+                        className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-primary-hover text-white font-semibold text-xs shadow-xs"
                       >
                         Advance to Next Stage
                       </button>
@@ -515,7 +474,7 @@ export const PoshPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-xs disabled:opacity-50"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-primary-hover rounded-xl shadow-xs disabled:opacity-50"
                 >
                   {isSubmitting ? 'Recording...' : 'Register Formal Grievance'}
                 </button>

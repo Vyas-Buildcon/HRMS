@@ -7,6 +7,8 @@ import {
   DocumentCategory,
 } from '../types/documents';
 import { Employee } from '../types/employee';
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
+import { canWriteMaster } from '../utils/access';
 
 import {
   FileText,
@@ -112,8 +114,7 @@ const getCategoryLabel = (category: DocumentCategory): string => {
 export const DocumentsPage: React.FC = () => {
   const { user } = useAuth();
 
-  const isAdminOrHr =
-    user?.role === 'ADMIN' || user?.role === 'HR';
+  const isAdminOrHr = canWriteMaster(user?.role);
 
   const currentEmpId =
     user?.employee?._id ||
@@ -148,7 +149,7 @@ export const DocumentsPage: React.FC = () => {
   const [filesMeta, setFilesMeta] = useState<
     Record<string, { title: string; category: DocumentCategory }>
   >({});
-  const MAX_TOTAL_BYTES = 10 * 1024 * 1024; // 10 MB total limit
+  const MAX_TOTAL_BYTES = MAX_UPLOAD_BYTES; // the whole batch goes in one request
 
   // Reject modal
   const [rejectingDocId, setRejectingDocId] =
@@ -297,7 +298,7 @@ export const DocumentsPage: React.FC = () => {
 
     if (isOverTotalLimit) {
       setErrorMsg(
-        `Total size of uploaded documents (${formatFileSize(totalSelectedBytes)}) exceeds the 10 MB total limit. Please remove some files.`
+        `Total size of uploaded documents (${formatFileSize(totalSelectedBytes)}) exceeds the ${MAX_UPLOAD_LABEL} total limit. Please remove some files.`
       );
       return;
     }
@@ -595,7 +596,7 @@ export const DocumentsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="bg-[#023b77] text-white p-6 rounded-2xl border border-[#039583]/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
             Document Management
@@ -608,7 +609,7 @@ export const DocumentsPage: React.FC = () => {
             setIsUploadOpen(true);
             setErrorMsg(null);
           }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#039583] hover:bg-[#023b77] text-white font-semibold text-xs shadow-sm shrink-0 border border-[#039583]"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-semibold text-xs shadow-sm shrink-0 border border-accent"
         >
           <Plus className="w-4 h-4" />
           Upload Document
@@ -713,7 +714,7 @@ export const DocumentsPage: React.FC = () => {
       {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4">
         <div className="flex flex-col lg:flex-row gap-3">
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
 
             <input
@@ -723,11 +724,11 @@ export const DocumentsPage: React.FC = () => {
                 setSearch(event.target.value)
               }
               placeholder="Search documents, employees or file names..."
-              className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+              className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Filter className="w-4 h-4 text-slate-400" />
 
             <select
@@ -735,7 +736,7 @@ export const DocumentsPage: React.FC = () => {
               onChange={(event) =>
                 setSelectedCategory(event.target.value)
               }
-              className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none"
+              className="min-w-0 max-w-full flex-1 sm:flex-none px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
             >
               <option value="ALL">
                 All Categories
@@ -756,7 +757,7 @@ export const DocumentsPage: React.FC = () => {
               onChange={(event) =>
                 setSelectedStatus(event.target.value)
               }
-              className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 focus:outline-none"
+              className="min-w-0 max-w-full flex-1 sm:flex-none px-3 py-2.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
             >
               <option value="ALL">
                 All Statuses
@@ -816,8 +817,8 @@ export const DocumentsPage: React.FC = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
+          <div>
+            <table className="w-full table-fixed text-left">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70">
                   <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
@@ -825,24 +826,24 @@ export const DocumentsPage: React.FC = () => {
                   </th>
 
                   {isAdminOrHr && (
-                    <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                    <th className="w-[20%] px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
                       Employee
                     </th>
                   )}
 
-                  <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  <th className="hidden lg:table-cell w-[14%] px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
                     Category
                   </th>
 
-                  <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  <th className="w-[18%] lg:w-[14%] px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
                     Status
                   </th>
 
-                  <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  <th className="hidden md:table-cell w-[15%] px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400">
                     Uploaded
                   </th>
 
-                  <th className="px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400 text-right">
+                  <th className="w-32 xl:w-48 px-5 py-3 text-[10px] uppercase tracking-wider font-bold text-slate-400 text-right">
                     Actions
                   </th>
                 </tr>
@@ -861,12 +862,17 @@ export const DocumentsPage: React.FC = () => {
                         </div>
 
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 truncate max-w-[240px]">
+                          <p className="text-xs font-semibold text-slate-900 truncate" title={doc.title}>
                             {doc.title}
                           </p>
 
-                          <p className="text-[10px] text-slate-400 truncate max-w-[240px] mt-0.5">
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5">
                             {doc.fileName} · {doc.fileSize}
+                          </p>
+
+                          <p className="lg:hidden text-[10px] text-slate-500 truncate mt-0.5">
+                            {getCategoryLabel(doc.category)}
+                            <span className="md:hidden"> · {formatDate(doc.uploadedAt)}</span>
                           </p>
                         </div>
                       </div>
@@ -875,7 +881,7 @@ export const DocumentsPage: React.FC = () => {
                     {isAdminOrHr && (
                       <td className="px-5 py-4">
                         <div>
-                          <p className="text-xs font-medium text-slate-800">
+                          <p className="text-xs font-medium text-slate-800 break-words">
                             {doc.employeeName ||
                               'Unknown employee'}
                           </p>
@@ -887,15 +893,15 @@ export const DocumentsPage: React.FC = () => {
                       </td>
                     )}
 
-                    <td className="px-5 py-4">
-                      <span className="text-xs text-slate-600">
+                    <td className="hidden lg:table-cell px-5 py-4">
+                      <span className="text-xs text-slate-600 break-words">
                         {getCategoryLabel(doc.category)}
                       </span>
                     </td>
 
                     <td className="px-5 py-4">
                       <span
-                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold ${getStatusClasses(
+                        className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold break-all ${getStatusClasses(
                           doc.status
                         )}`}
                       >
@@ -918,7 +924,7 @@ export const DocumentsPage: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="px-5 py-4">
+                    <td className="hidden md:table-cell px-5 py-4">
                       <div className="flex items-center gap-1.5 text-xs text-slate-600">
                         <Calendar className="w-3.5 h-3.5 text-slate-400" />
 
@@ -936,7 +942,7 @@ export const DocumentsPage: React.FC = () => {
                     </td>
 
                     <td className="px-5 py-4">
-                      <div className="flex items-center justify-end gap-1">
+                      <div className="flex flex-wrap items-center justify-end gap-1">
                         <button
                           onClick={() =>
                             handleView(doc)
@@ -1083,7 +1089,7 @@ export const DocumentsPage: React.FC = () => {
                         })
                       }
                       required
-                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                      className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                     >
                       <option value="">
                         Select employee
@@ -1123,7 +1129,7 @@ export const DocumentsPage: React.FC = () => {
                       })
                     }
                     required
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                   >
                     {CATEGORY_OPTIONS.map(
                       (category) => (
@@ -1155,23 +1161,23 @@ export const DocumentsPage: React.FC = () => {
                           event.target.value,
                       })
                     }
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900/10"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                   />
                 </div>
               </div>
 
-              {/* Multi-file input zone & 10 MB Total Limit */}
+              {/* Multi-file input zone & total size limit */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
-                    Upload Documents (Up to 10 MB in total) *
+                    Upload Documents (Up to {MAX_UPLOAD_LABEL} in total) *
                   </label>
                   <span
                     className={`text-[11px] font-mono font-semibold ${
                       isOverTotalLimit ? 'text-rose-600 font-bold' : 'text-slate-500'
                     }`}
                   >
-                    {formatFileSize(totalSelectedBytes)} / 10.0 MB
+                    {formatFileSize(totalSelectedBytes)} / {MAX_UPLOAD_LABEL}
                   </span>
                 </div>
 
@@ -1181,7 +1187,7 @@ export const DocumentsPage: React.FC = () => {
                     className={`h-full transition-all duration-300 ${
                       isOverTotalLimit
                         ? 'bg-rose-500'
-                        : totalSelectedBytes > 7 * 1024 * 1024
+                        : totalSelectedBytes > MAX_TOTAL_BYTES * 0.75
                         ? 'bg-amber-500'
                         : 'bg-emerald-500'
                     }`}
@@ -1195,7 +1201,7 @@ export const DocumentsPage: React.FC = () => {
                   <div className="p-2.5 mb-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
                     <span>
-                      Total file size exceeds 10 MB limit. Please remove some files to proceed.
+                      Total file size exceeds the {MAX_UPLOAD_LABEL} limit. Please remove some files to proceed.
                     </span>
                   </div>
                 )}
@@ -1207,7 +1213,7 @@ export const DocumentsPage: React.FC = () => {
                       Click to browse or drag & drop files here
                     </p>
                     <p className="text-[10px] text-slate-400 mt-0.5">
-                      Select multiple files (PDF, PNG, JPG, DOCX). Total batch size must be under 10 MB.
+                      Select multiple files (PDF, PNG, JPG, DOCX). Total batch size must be under {MAX_UPLOAD_LABEL}.
                     </p>
                   </div>
 
@@ -1255,7 +1261,7 @@ export const DocumentsPage: React.FC = () => {
                                 }))
                               }
                               placeholder="Document Title"
-                              className="font-medium text-slate-800 bg-white border border-slate-200 rounded px-2 py-0.5 text-xs w-full focus:outline-none focus:ring-1 focus:ring-slate-900"
+                              className="font-medium text-slate-800 bg-white border border-slate-200 rounded px-2 py-0.5 text-xs w-full focus:outline-none focus:ring-1 focus:ring-primary/25"
                             />
                           </div>
                           <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400 pl-6">
@@ -1298,7 +1304,7 @@ export const DocumentsPage: React.FC = () => {
                     selectedFiles.length === 0 ||
                     isOverTotalLimit
                   }
-                  className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="px-4 py-2.5 bg-slate-900 hover:bg-primary-hover text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1596,7 +1602,7 @@ export const DocumentsPage: React.FC = () => {
                           previewDoc._id
                         )
                       }
-                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                      className="px-4 py-2 bg-slate-900 hover:bg-primary-hover text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
                     >
                       <Check className="w-3.5 h-3.5" />
                       Verify

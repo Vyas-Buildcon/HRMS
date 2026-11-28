@@ -83,17 +83,17 @@ export function exportToPdf(
   });
 
   // Header Banner
-  doc.setFillColor(2, 59, 119); // #023b77
+  doc.setFillColor(2, 59, 119); // #23408E
   doc.rect(0, 0, doc.internal.pageSize.width, 22, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(14);
   doc.setFont('helvetica', 'bold');
-  doc.text('VYAS', 14, 11);
+  doc.text('GREENTICKER FINANCIAL SERVICES', 14, 11);
 
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
-  doc.text('Vyas HR Enterprise Operating Portal', 14, 17);
+  doc.text('vetan.ai HR Enterprise Operating Portal', 14, 17);
 
   doc.text(`Generated: ${timestamp}`, doc.internal.pageSize.width - 14, 14, { align: 'right' });
 
@@ -118,7 +118,7 @@ export function exportToPdf(
     startY: startY,
     theme: 'grid',
     headStyles: {
-      fillColor: [3, 149, 131], // #039583
+      fillColor: [3, 149, 131], // #4C6FBF
       textColor: [255, 255, 255],
       fontStyle: 'bold',
       fontSize: 8,

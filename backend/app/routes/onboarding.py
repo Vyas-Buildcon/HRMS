@@ -3,6 +3,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from app.auth.module_access import require_read, require_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import (
@@ -16,7 +17,7 @@ from app.routes.common import (
 from app.services.mailer import build_onboarding_revision_email, send_mail
 from app.stores.db_store import db_store, merge
 from app.stores.invite_store import invite_store
-from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, rand_int, s, truthy
+from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, num, rand_int, s, truthy
 
 router = APIRouter()
 
@@ -314,7 +315,7 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
 
     return {
         "success": True,
-        "message": "Onboarding submitted for HR verification. Welcome to Vyas HRMS!",
+        "message": "Onboarding submitted for HR verification. Welcome to vetan.ai HRMS!",
         "onboardingCompleted": True,
     }
 
@@ -322,7 +323,7 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
 # ---------------------------------------------------------------- HR side
 
 @router.post("/onboarding/employees")
-async def onboarding_create_employee(request: Request, actor: dict = Depends(require_role("ADMIN"))):
+async def onboarding_create_employee(request: Request, actor: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
     first_name = body.get("firstName")
     last_name = body.get("lastName")
@@ -409,8 +410,13 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "joiningDate": joining_date,
         "employmentType": employment_type,
         "status": "PROBATION",
-        "shift": "Standard General (09:00 - 18:00)",
+        "shift": js_str(body.get("shift") or "").strip() or "Standard General (09:00 - 18:00)",
         "location": js_str(location).strip(),
+        "annualSalary": num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None,
+        # maker-checker: whoever creates an employee may not approve that employee's payroll
+        "createdByUserId": actor["_id"],
+        "createdByName": _reviewer_name(actor),
+        "createdAt": now_iso(),
     })
 
     db_store.update_user(new_user["_id"], {"employeeId": new_emp["_id"]})
@@ -457,7 +463,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
 
 
 @router.post("/onboarding/employees/{employee_id}/resend-invite")
-async def resend_invite(employee_id: str, request: Request, actor: dict = Depends(require_role("ADMIN"))):
+async def resend_invite(employee_id: str, request: Request, actor: dict = Depends(require_write("self_onboarding"))):
     emp = db_store.get_employee_by_id(employee_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
@@ -471,7 +477,7 @@ async def resend_invite(employee_id: str, request: Request, actor: dict = Depend
 
 
 @router.get("/onboarding/queue")
-async def onboarding_queue(_: dict = Depends(require_role("ADMIN"))):
+async def onboarding_queue(_: dict = Depends(require_read("self_onboarding"))):
     submissions = []
     for sub in db_store.get_onboarding_submissions():
         u = db_store.users.get(sub.get("userId"))
@@ -494,7 +500,7 @@ async def onboarding_queue(_: dict = Depends(require_role("ADMIN"))):
 
 
 @router.get("/onboarding/submissions/{sub_id}")
-async def onboarding_submission(sub_id: str, _: dict = Depends(require_role("ADMIN"))):
+async def onboarding_submission(sub_id: str, _: dict = Depends(require_read("self_onboarding"))):
     sub = db_store.get_onboarding_submission_by_id(sub_id)
     if not sub:
         raise ApiError(404, "Onboarding submission not found.")
@@ -502,7 +508,7 @@ async def onboarding_submission(sub_id: str, _: dict = Depends(require_role("ADM
 
 
 @router.post("/onboarding/submissions/{sub_id}/verify")
-async def verify_submission(sub_id: str, user: dict = Depends(require_role("ADMIN", "HR"))):
+async def verify_submission(sub_id: str, user: dict = Depends(require_write("self_onboarding"))):
     sub = db_store.get_onboarding_submission_by_id(sub_id)
     if not sub:
         raise ApiError(404, "Submission not found.")
@@ -546,7 +552,7 @@ async def verify_submission(sub_id: str, user: dict = Depends(require_role("ADMI
 
 
 @router.post("/onboarding/submissions/{sub_id}/section-review")
-async def section_review(sub_id: str, request: Request, user: dict = Depends(require_role("ADMIN", "HR"))):
+async def section_review(sub_id: str, request: Request, user: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
     section_key = body.get("sectionKey")
     status = body.get("status")
@@ -595,7 +601,7 @@ async def section_review(sub_id: str, request: Request, user: dict = Depends(req
 
 
 @router.post("/onboarding/submissions/{sub_id}/send-revisions")
-async def send_revisions(sub_id: str, request: Request, user: dict = Depends(require_role("ADMIN", "HR"))):
+async def send_revisions(sub_id: str, request: Request, user: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
     override = body.get("revisions")
     general_note = body.get("generalNote")
@@ -695,7 +701,7 @@ async def send_revisions(sub_id: str, request: Request, user: dict = Depends(req
 
 
 @router.post("/onboarding/submissions/{sub_id}/request-changes")
-async def request_changes(sub_id: str, request: Request, user: dict = Depends(require_role("ADMIN", "HR"))):
+async def request_changes(sub_id: str, request: Request, user: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
     remarks = body.get("remarks")
     if not truthy(remarks):

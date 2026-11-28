@@ -29,6 +29,8 @@ SAMPLE_KPIS = []
 
 SAMPLE_COMPETENCIES = []
 
+# Draft 360° questions (2 per competency). The brief asks for 12 but does not list them;
+# HR can replace them under Setup.
 SAMPLE_QUESTIONS_360 = []
 
 # Check-in periods (sheet 3_Workflow steps 5-6); key -> cycle phase key

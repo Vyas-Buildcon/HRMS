@@ -50,14 +50,87 @@ interface OperationalQueueItem {
   tab: string;
 }
 
+interface DashboardShortcut {
+  label: string;
+  title: string;
+  description: string;
+  tab: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const DASHBOARD_SHORTCUTS: Partial<Record<Role, DashboardShortcut[]>> = {
+  SUPER_ADMIN: [
+    { label: 'WORKFORCE', title: 'Organization & People', description: 'Review teams and organization structure.', tab: 'organization', icon: Users },
+    { label: 'INSIGHTS', title: 'Workforce Analytics', description: 'Explore company-wide workforce reports.', tab: 'analytics', icon: TrendingUp },
+    { label: 'SECURITY', title: 'Audit Logs', description: 'Review recent system activity.', tab: 'audit_logs', icon: ShieldCheck },
+    { label: 'HIRING', title: 'Onboarding Queue', description: 'Track new hire progress and submissions.', tab: 'onboarding', icon: FileText },
+  ],
+  ADMIN: [
+    { label: 'WORKFORCE', title: 'Organization & People', description: 'Review teams and organization structure.', tab: 'organization', icon: Users },
+    { label: 'INSIGHTS', title: 'Workforce Analytics', description: 'Explore company-wide workforce reports.', tab: 'analytics', icon: TrendingUp },
+    { label: 'SECURITY', title: 'Audit Logs', description: 'Review recent system activity.', tab: 'audit_logs', icon: ShieldCheck },
+    { label: 'HIRING', title: 'Onboarding Queue', description: 'Track new hire progress and submissions.', tab: 'onboarding', icon: FileText },
+  ],
+  ADMIN_1: [
+    { label: 'STRUCTURE', title: 'Organization', description: 'Review departments and reporting structure.', tab: 'organization', icon: Users },
+    { label: 'GOVERNANCE', title: 'Audit Logs', description: 'Inspect organization activity records.', tab: 'audit_logs', icon: ShieldCheck },
+    { label: 'INSIGHTS', title: 'Workforce Analytics', description: 'View workforce trends and reports.', tab: 'analytics', icon: TrendingUp },
+    { label: 'PAYROLL SUPPORT', title: 'Salary Arrears', description: 'Review salary arrears workflows.', tab: 'salary_arrears', icon: DollarSign },
+  ],
+  ADMIN_2: [
+    { label: 'COMMUNICATION', title: 'Announcements', description: 'View company updates and notices.', tab: 'announcements', icon: FileText },
+    { label: 'POLICIES', title: 'Company Policies', description: 'Review current workplace policies.', tab: 'policies', icon: ShieldCheck },
+    { label: 'PEOPLE', title: 'Onboarding Queue', description: 'Track new hire progress and submissions.', tab: 'onboarding', icon: Users },
+    { label: 'COMPLIANCE', title: 'Audit Logs', description: 'Review recorded system activity.', tab: 'audit_logs', icon: Lock },
+  ],
+  MANAGER: [
+    { label: 'REPORTS', title: 'Team Statements', description: 'View reports available to your role.', tab: 'reports', icon: TrendingUp },
+    { label: 'POLICIES', title: 'Company Policies', description: 'Review current workplace policies.', tab: 'policies', icon: ShieldCheck },
+    { label: 'SUPPORT', title: 'Help Desk', description: 'Track your workplace requests.', tab: 'hr_requests', icon: AlertTriangle },
+    { label: 'TIME OFF', title: 'Public Holidays', description: 'See upcoming company holidays.', tab: 'holidays', icon: CalendarCheck },
+  ],
+  ACCOUNTS: [
+    { label: 'LEDGER', title: 'Finance & Accounting', description: 'Open accounting and ledger workflows.', tab: 'finance', icon: Landmark },
+    { label: 'PAYROLL', title: 'Payroll Summary', description: 'Review payroll information in your scope.', tab: 'payroll', icon: DollarSign },
+    { label: 'INSIGHTS', title: 'Reports', description: 'Review reports available to your role.', tab: 'reports', icon: TrendingUp },
+    { label: 'AUDIT', title: 'Audit Logs', description: 'Inspect recorded financial activity.', tab: 'audit_logs', icon: ShieldCheck },
+  ],
+  AUDITORS: [
+    { label: 'STRUCTURE', title: 'Organization', description: 'Review departments and reporting structure.', tab: 'organization', icon: Users },
+    { label: 'REPORTS', title: 'Compliance Reports', description: 'Review available compliance reporting.', tab: 'reports', icon: FileText },
+    { label: 'FINANCE', title: 'Finance & Accounting', description: 'Inspect financial records in read-only scope.', tab: 'finance', icon: Landmark },
+    { label: 'EXITS', title: 'Exit Management', description: 'Review exit records in read-only scope.', tab: 'exit_management', icon: Lock },
+  ],
+  EMPLOYEE: [
+    { label: 'PAY', title: 'My Payslips', description: 'Open your payroll documents.', tab: 'payroll', icon: DollarSign },
+    { label: 'SUPPORT', title: 'Help Desk', description: 'Get help with a workplace request.', tab: 'hr_requests', icon: AlertTriangle },
+    { label: 'DOCUMENTS', title: 'My Documents', description: 'Open your personal document records.', tab: 'documents', icon: FileText },
+    { label: 'EXIT', title: 'My Resignation', description: 'Review or submit a resignation request.', tab: 'resignation', icon: Lock },
+  ],
+};
+
+const ROLE_LABELS: Record<Role, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  ADMIN: 'Administrator',
+  ADMIN_1: 'Admin 1',
+  ADMIN_2: 'Admin 2',
+  HR: 'Human Resources',
+  MANAGER: 'Manager',
+  FINANCE: 'Finance',
+  ACCOUNTS: 'Accounts',
+  AUDITORS: 'Auditor',
+  EMPLOYEE: 'Employee',
+};
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) => {
-  // Not yet loaded from the API; shown as an empty list until a team endpoint exists.
-  const teamRoster: { name: string; role: string; status: string; overtime: string }[] = [];
-  const costCenters: { dept: string; amount: string; pct: number; color: string }[] = [];
-  const payrollRuns: { month: string; count: number; gross: string; ded: string; net: string; status: string }[] = [];
   const { user } = useAuth();
 
   const role: Role = user?.role || 'EMPLOYEE';
+  const dashboardShortcuts = DASHBOARD_SHORTCUTS[role] ?? [];
+  // No API feeds these yet; they show an empty state instead of sample rows.
+  const teamRoster: { name: string; role: string; status: string; overtime: string }[] = [];
+  const costCenters: { dept: string; amount: string; pct: number; color: string }[] = [];
+  const payrollRuns: { month: string; count: number; gross: string; ded: string; net: string; status: string }[] = [];
 
   // Real-time Employee Attendance state with dynamic overtime computation!
   const [isCheckedIn, setIsCheckedIn] = useState(false);
@@ -90,20 +163,40 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
     };
   }, []);
 
+  // Live workforce counts: the employees this user can see (whole company, or a manager's team)
+  const [workforce, setWorkforce] = useState({ total: 0, active: 0, probation: 0, direct: 0 });
+  useEffect(() => {
+    let cancelled = false;
+    employeeService
+      .getEmployees()
+      .then((res) => {
+        if (cancelled) return;
+        const current = res.employees.filter((e) => !['TERMINATED', 'EXITED', 'INACTIVE'].includes(e.status as string));
+        setWorkforce({
+          total: current.length,
+          active: current.filter((e) => e.status !== 'PROBATION').length,
+          probation: current.filter((e) => e.status === 'PROBATION').length,
+          direct: current.filter((e) => e.teamRelation === 'DIRECT').length,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Live HR Operational Queue state
   const [operationalQueue, setOperationalQueue] = useState<OperationalQueueItem[]>([]);
   const [queueFilter, setQueueFilter] = useState<'ALL' | 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE' | 'EXPENSES'>('ALL');
   const [hrStats, setHrStats] = useState({
     headcount: 0,
-    active: 0,
-    probation: 0,
-    presentToday: 0,
-    assets: 0,
-    pendingExpenses: 0,
-    openTickets: 0,
     pendingOnboarding: 0,
     pendingDocuments: 0,
     pendingLeaves: 0,
+    pendingExpenses: 0,
+    presentToday: 0,
+    assets: 0,
+    openTickets: 0,
   });
   const [isQueueLoading, setIsQueueLoading] = useState(false);
 
@@ -114,12 +207,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
     const loadHRData = async () => {
       setIsQueueLoading(true);
       try {
-        const [onbRes, docRes, leaveRes, expRes, empRes, attRes, assetRes, ticketRes] = await Promise.allSettled([
+        const [onbRes, docRes, leaveRes, expRes, attRes, assetRes, ticketRes] = await Promise.allSettled([
           onboardingQueueService.getQueue(),
           documentService.getDocuments({ status: 'PENDING' }),
           modulesService.getLeaveRequests({ status: 'PENDING' }),
           modulesService.getExpenses({ status: 'PENDING' }),
-          employeeService.getEmployees(),
           attendanceService.getAttendance({ date: new Date().toISOString().split('T')[0] }),
           modulesService.getAssets(),
           modulesService.getHrRequests('OPEN'),
@@ -204,16 +296,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
         }
 
         if (!cancelled) {
-          const employees = empRes.status === 'fulfilled' ? empRes.value.employees || [] : [];
           setOperationalQueue(items);
           setHrStats({
-            headcount: employees.length,
-            active: employees.filter((e) => e.status === 'ACTIVE' || e.status === 'PERMANENT').length,
-            probation: employees.filter((e) => e.status === 'PROBATION').length,
-            presentToday: attRes.status === 'fulfilled' ? attRes.value.stats?.todayPresent || 0 : 0,
-            assets: assetRes.status === 'fulfilled' ? assetRes.value.assets?.length || 0 : 0,
-            pendingExpenses: expRes.status === 'fulfilled' ? expRes.value.claims?.length || 0 : 0,
-            openTickets: ticketRes.status === 'fulfilled' ? ticketRes.value.requests?.length || 0 : 0,
+            headcount: 0,
             pendingOnboarding:
               onbRes.status === 'fulfilled'
                 ? onbRes.value.stats?.submitted ||
@@ -222,6 +307,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 : 0,
             pendingDocuments: docRes.status === 'fulfilled' ? docRes.value.documents?.length || 0 : 0,
             pendingLeaves: leaveRes.status === 'fulfilled' ? leaveRes.value.requests?.length || 0 : 0,
+            pendingExpenses: expRes.status === 'fulfilled' ? expRes.value.claims?.length || 0 : 0,
+            presentToday: attRes.status === 'fulfilled' ? attRes.value.stats?.todayPresent || 0 : 0,
+            assets: assetRes.status === 'fulfilled' ? assetRes.value.assets?.length || 0 : 0,
+            openTickets: ticketRes.status === 'fulfilled' ? ticketRes.value.requests?.length || 0 : 0,
           });
         }
       } catch (err) {
@@ -236,9 +325,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       cancelled = true;
     };
   }, [role]);
-
-  const attendancePct = hrStats.headcount ? `${((hrStats.presentToday / hrStats.headcount) * 100).toFixed(1)}%` : '—';
-  const onLeaveToday = Math.max(0, hrStats.headcount - hrStats.presentToday);
 
   const expectedMinutes = 480; // 8h
 
@@ -320,7 +406,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             onClick={() => setQueueFilter(f.id as any)}
             className={`px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition cursor-pointer ${
               queueFilter === f.id
-                ? 'bg-slate-900 text-white font-bold shadow-2xs'
+                ? 'bg-primary text-white font-bold shadow-2xs'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
@@ -404,7 +490,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           <h1 className="text-xl font-bold text-slate-900">
             Welcome back, {user?.firstName} {user?.lastName}
           </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Your {ROLE_LABELS[role]} workspace, with the information and tools available to your role.
+          </p>
         </div>
+        <span className="inline-flex w-fit items-center rounded-full border border-accent/20 bg-accent/5 px-3 py-1 text-xs font-semibold text-primary-hover">
+          {ROLE_LABELS[role]}
+        </span>
       </div>
 
       {/* ============================================================ */}
@@ -427,11 +519,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Total Employees</span>
                 <Users className="w-4 h-4 text-slate-400" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.headcount}</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{workforce.total}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>{hrStats.active} Active</span>
+                <span>{workforce.active} Active</span>
                 <span className="text-slate-300">·</span>
-                <span>{hrStats.probation} Probation</span>
+                <span>{workforce.probation} Probation</span>
               </div>
             </div>
 
@@ -443,11 +535,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Today's Attendance</span>
                 <Clock className="w-4 h-4 text-slate-400" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{attendancePct}</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{workforce.total ? `${((hrStats.presentToday / workforce.total) * 100).toFixed(1)}%` : '—'}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-slate-500 font-medium">
                 <span>{hrStats.presentToday} Present</span>
                 <span className="text-slate-300">·</span>
-                <span>{onLeaveToday} Not In</span>
+                <span>{Math.max(0, workforce.total - hrStats.presentToday)} Not In</span>
               </div>
             </div>
 
@@ -466,14 +558,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
 
             <div
-              onClick={() => onNavigateTab('audit_logs')}
+              onClick={() => onNavigateTab('policies')}
               className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-rose-300 hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-semibold">RBAC Access Matrix</span>
+                <span className="text-xs font-semibold">Policies</span>
                 <ShieldCheck className="w-4 h-4 text-rose-500" />
               </div>
-              <p className="text-lg font-bold text-slate-900 mt-2">Audit Logs & Matrix</p>
+              <p className="text-lg font-bold text-slate-900 mt-2">Company Policies</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-indigo-600 font-semibold">
                 <span>Immutable Logs · Role Scopes</span>
                 <ArrowUpRight className="w-3 h-3" />
@@ -481,7 +573,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
           </div>
 
-          <div>{operationalQueueCard}</div>
         </div>
       )}
 
@@ -499,7 +590,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Core HR Directory</span>
                 <Users className="w-4 h-4 text-indigo-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.headcount}</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{workforce.total}</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-indigo-600 font-medium">
                 <span>Read & Write Access</span>
               </div>
@@ -546,7 +637,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
           </div>
 
-          <div>{operationalQueueCard}</div>
         </div>
       )}
 
@@ -590,7 +680,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Today's Attendance</span>
                 <Clock className="w-4 h-4 text-emerald-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{attendancePct}</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{workforce.total ? `${((hrStats.presentToday / workforce.total) * 100).toFixed(1)}%` : '—'}</p>
               <p className="text-[11px] text-slate-500 mt-2">{hrStats.presentToday} Present today</p>
             </div>
 
@@ -609,7 +699,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
           </div>
 
-          <div>{operationalQueueCard}</div>
         </div>
       )}
 
@@ -632,7 +721,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                {hrStats.headcount}
+                {workforce.total}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
@@ -663,43 +752,60 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
 
             <div
               onClick={() => onNavigateTab('documents')}
-              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-amber-300 hover:shadow-sm transition"
+              className="group relative overflow-hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-300 hover:shadow-lg"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Pending Document Verification
+              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-amber-400 to-orange-500" />
+              <div className="absolute -right-7 -top-8 h-24 w-24 rounded-full bg-amber-50 transition-transform duration-300 group-hover:scale-125" />
+              <div className="relative flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-100">
+                    <FileSpreadsheet className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-700">Documents</span>
+                    <p className="mt-0.5 text-xs font-semibold text-slate-600">Pending Document Verification</p>
+                  </div>
+                </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 transition-all group-hover:border-amber-200 group-hover:text-amber-600">
+                  <ArrowUpRight className="h-4 w-4" />
                 </span>
-
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
               </div>
 
-              <p className="text-2xl font-black text-amber-600 mt-2 font-mono tabular-nums">
-                {hrStats.pendingDocuments}
-              </p>
-
-              <p className="text-[11px] text-slate-500 mt-2">
-                Requires HR review & stamp
-              </p>
+              <div className="relative mt-5 flex items-end justify-between border-t border-slate-100 pt-4">
+                <p className="text-3xl font-black leading-none text-slate-900 font-mono tabular-nums">
+                  {hrStats.pendingDocuments}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500">Requires HR review &amp; stamp</p>
+              </div>
             </div>
 
             <div
               onClick={() => onNavigateTab('leave')}
-              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-blue-300 hover:shadow-sm transition"
+              className="group relative overflow-hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Pending Leave Approvals
+              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary to-accent" />
+              <div className="absolute -right-7 -top-8 h-24 w-24 rounded-full bg-blue-50 transition-transform duration-300 group-hover:scale-125" />
+              <div className="relative flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-primary ring-1 ring-blue-100">
+                    <CalendarCheck className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-primary">Leave</span>
+                    <p className="mt-0.5 text-xs font-semibold text-slate-600">Pending Leave Approvals</p>
+                  </div>
+                </div>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 transition-all group-hover:border-blue-200 group-hover:text-primary">
+                  <ArrowUpRight className="h-4 w-4" />
                 </span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
               </div>
 
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                {hrStats.pendingLeaves}
-              </p>
-
-              <p className="text-[11px] text-slate-500 mt-2">
-                Casual, Sick & Maternity leave
-              </p>
+              <div className="relative mt-5 flex items-end justify-between border-t border-slate-100 pt-4">
+                <p className="text-3xl font-black leading-none text-slate-900 font-mono tabular-nums">
+                  {hrStats.pendingLeaves}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500">Casual, Sick &amp; Maternity leave</p>
+              </div>
             </div>
           </div>
 
@@ -752,11 +858,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                {teamRoster.length}
+                {workforce.total}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
-                Direct reports
+                {workforce.direct} direct · {workforce.total - workforce.direct} indirect reportees
               </p>
             </div>
 
@@ -772,7 +878,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <p className="text-2xl font-black text-emerald-600 mt-2 font-mono tabular-nums">
-                {attendancePct}
+                {workforce.total ? `${((hrStats.presentToday / workforce.total) * 100).toFixed(0)}%` : '—'}
               </p>
 
               <p className="text-[11px] text-slate-500 mt-2">
@@ -836,9 +942,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
 
               <div className="space-y-2">
-                {teamRoster.length === 0 && (
-                  <p className="text-xs text-slate-500">No team members yet.</p>
-                )}
+                {teamRoster.length === 0 && <p className="text-xs text-slate-500">No team activity yet.</p>}
                 {teamRoster.map((member, i) => (
                   <div
                     key={i}
@@ -897,17 +1001,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div
               onClick={() => onNavigateTab('payroll')}
-              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-[#023b77] hover:shadow-sm transition"
+              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-primary hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between text-slate-500">
                 <span className="text-xs font-semibold">Monthly Payroll Disbursal</span>
-                <Landmark className="w-4 h-4 text-[#023b77]" />
+                <Landmark className="w-4 h-4 text-primary" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
                 —
               </p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>{hrStats.headcount} Employees</span>
+                <span>{workforce.total} Employees</span>
                 <span className="text-slate-300">·</span>
                 <span>Net Disbursed</span>
               </div>
@@ -969,10 +1073,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               <button
                 type="button"
                 onClick={() => onNavigateTab('payroll')}
-                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-[#023b77] hover:text-white hover:border-[#023b77] transition-all text-left group cursor-pointer"
+                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-primary-hover hover:text-white hover:border-primary transition-all text-left group cursor-pointer"
               >
                 <div className="flex items-center justify-between mb-2">
-                  <Play className="w-4 h-4 text-[#039583] group-hover:text-white" />
+                  <Play className="w-4 h-4 text-accent group-hover:text-white" />
                   <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
                 </div>
                 <p className="text-xs font-bold text-slate-900 group-hover:text-white">Run Monthly Payroll</p>
@@ -1028,7 +1132,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                   <h3 className="text-sm font-bold text-slate-900">Department Payroll Cost Centers</h3>
                   <p className="text-xs text-slate-500">Monthly compensation expenditure distribution</p>
                 </div>
-                <span className="text-xs font-bold font-mono text-[#023b77]">— / mo</span>
+                <span className="text-xs font-bold font-mono text-primary">— / mo</span>
               </div>
 
               <div className="space-y-3 pt-2">
@@ -1056,9 +1160,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                   <h3 className="text-sm font-bold text-slate-900">Statutory Remittance & Filings</h3>
                   <p className="text-xs text-slate-500">Government compliance deadlines & verification</p>
                 </div>
-                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                  100% Compliant
-                </span>
               </div>
 
               <div className="space-y-3 pt-2">
@@ -1135,7 +1236,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               <button
                 type="button"
                 onClick={() => onNavigateTab('payroll')}
-                className="text-xs font-bold text-[#023b77] hover:underline cursor-pointer"
+                className="text-xs font-bold text-primary hover:underline cursor-pointer"
               >
                 View Complete Payroll Ledger →
               </button>
@@ -1176,7 +1277,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                         <button
                           type="button"
                           onClick={() => onNavigateTab('payroll')}
-                          className="text-xs font-semibold text-[#023b77] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
                         >
                           View Run
                         </button>
@@ -1198,13 +1299,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div
               onClick={() => onNavigateTab('tax')}
-              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-[#023b77] hover:shadow-sm transition"
+              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-primary hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between text-slate-500">
                 <span className="text-xs font-semibold">General Ledger & JV Posting</span>
-                <Landmark className="w-4 h-4 text-[#023b77]" />
+                <Landmark className="w-4 h-4 text-primary" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">100% Reconciled</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">—</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
                 <span>Journal Vouchers Posted</span>
               </div>
@@ -1262,7 +1363,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               <button
                 type="button"
                 onClick={() => onNavigateTab('tax')}
-                className="px-4 py-2 rounded-xl bg-[#023b77] text-white text-xs font-bold hover:bg-[#012a52] transition cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-navy transition cursor-pointer"
               >
                 Open General Ledger
               </button>
@@ -1299,7 +1400,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">18-Module RBAC Matrix</span>
                 <ShieldCheck className="w-4 h-4 text-rose-500" />
               </div>
-              <p className="text-2xl font-black text-rose-700 mt-2 font-mono tabular-nums">100% Compliant</p>
+              <p className="text-2xl font-black text-rose-700 mt-2 font-mono tabular-nums">Role Matrix</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-rose-600 font-medium">
                 <span>Official PDF Access Scope</span>
               </div>
@@ -1327,7 +1428,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
               <p className="text-2xl font-black text-emerald-700 mt-2 font-mono tabular-nums">EPF / ESI / TDS</p>
               <div className="flex items-center gap-1.5 mt-2 text-[11px] text-emerald-600 font-medium">
-                <span>Challans & Returns Reconciled</span>
+                <span>Challans & Returns</span>
               </div>
             </div>
 
@@ -1339,7 +1440,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Employee Document Vault</span>
                 <FileSpreadsheet className="w-4 h-4 text-blue-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">100% Verified</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">—</p>
               <p className="text-[11px] text-slate-500 mt-2">Read-Only Statutory Compliance</p>
             </div>
           </div>
@@ -1360,7 +1461,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               <button
                 type="button"
                 onClick={() => onNavigateTab('reports')}
-                className="px-4 py-2 rounded-xl bg-[#023b77] text-white text-xs font-bold hover:bg-[#012a52] transition cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-navy transition cursor-pointer"
               >
                 View Compliance Reports
               </button>
@@ -1558,6 +1659,39 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
           </div>
         </div>
+      )}
+
+      {dashboardShortcuts.length > 0 && (
+        <section className="space-y-3" aria-label="Role-specific quick access">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Quick Access</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Shortcuts selected for your role.</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {dashboardShortcuts.map((shortcut) => {
+              const Icon = shortcut.icon;
+              return (
+                <button
+                  key={shortcut.title}
+                  type="button"
+                  onClick={() => onNavigateTab(shortcut.tab)}
+                  className="group rounded-xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-sm cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent/10 text-primary-hover">
+                      <Icon className="h-4 w-4" />
+                    </span>
+                    <span className="text-[9px] font-bold tracking-[0.14em] text-slate-400">{shortcut.label}</span>
+                  </div>
+                  <h3 className="mt-3 text-sm font-bold text-slate-900">{shortcut.title}</h3>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{shortcut.description}</p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
       )}
     </div>
   );

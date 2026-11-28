@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Department, Designation, Location, OrgTreeNode, Subdepartment } from '../types/employee';
+import { Department, Designation, Grade, Location, OrgTreeNode, Subdepartment } from '../types/employee';
+import { canWriteMaster } from '../utils/access';
 import { employeeService } from '../services/employeeService';
 import { request } from '../services/api';
+import { OrgChart } from '../components/organization/OrgChart';
 import {
   Building2,
   GitFork,
@@ -15,18 +17,27 @@ import {
   X,
   Layers,
   Search,
+  Award,
 } from 'lucide-react';
 
 export const OrganizationPage: React.FC = () => {
   const { user } = useAuth();
+  // Super Admin, Admin 1 (operations & HR), HR and the legacy Admin manage the org masters
+  const canManage = canWriteMaster(user?.role);
+  const [grades, setGrades] = useState<Grade[]>([]);
+  const [isAddGradeOpen, setIsAddGradeOpen] = useState(false);
+  const [gradeForm, setGradeForm] = useState({ code: '', name: '', rank: '', description: '' });
+  const [gradeError, setGradeError] = useState<string | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [subdepartments, setSubdepartments] = useState<Subdepartment[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [hierarchy, setHierarchy] = useState<OrgTreeNode | null>(null);
+  // People not reachable from the top of the tree (e.g. no reporting manager set yet)
+  const [unassigned, setUnassigned] = useState<OrgTreeNode[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [subTab, setSubTab] = useState<
-    'hierarchy' | 'departments' | 'subdepartments' | 'designations' | 'locations' | 'managers'
+    'hierarchy' | 'departments' | 'subdepartments' | 'designations' | 'locations' | 'grades' | 'managers'
   >('hierarchy');
 
   // Managers Directory state
@@ -49,7 +60,10 @@ export const OrganizationPage: React.FC = () => {
     return list;
   };
 
-  const managersList = useMemo(() => getAllManagers(hierarchy), [hierarchy]);
+  const managersList = useMemo(
+    () => [hierarchy, ...unassigned].flatMap((n) => getAllManagers(n)),
+    [hierarchy, unassigned],
+  );
 
   const handleSendManagerContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,9 +74,8 @@ export const OrganizationPage: React.FC = () => {
       const res = await request<{ success: boolean; message: string }>('/organization/contact-manager', {
         method: 'POST',
         body: JSON.stringify({
-          managerEmail: `${contactManagerModal.name.toLowerCase().replace(/\s+/g, '.')}@vetan.ai`,
-          managerName: contactManagerModal.name,
-          subject: contactSubject || `Inquiry regarding Vyas HRMS`,
+          managerEmployeeId: contactManagerModal.employeeId,
+          subject: contactSubject || `Inquiry regarding vetan.ai HRMS`,
           message: contactMessage,
         }),
       });
@@ -224,7 +237,7 @@ export const OrganizationPage: React.FC = () => {
       });
       await fetchOrgData();
     } catch (err: any) {
-      console.error('Failed to create location', err);
+      alert(err.message || 'Error creating location');
     } finally {
       setIsSubmitting(false);
     }
@@ -249,10 +262,37 @@ export const OrganizationPage: React.FC = () => {
       setDesignations(desigRes.designations);
       setLocations(locRes.locations);
       setHierarchy(hierRes.hierarchy);
+      setUnassigned(hierRes.unassigned || []);
+      employeeService
+        .getGrades()
+        .then((r) => setGrades(r.grades))
+        .catch(() => setGrades([]));
     } catch (err: any) {
       console.error('Failed to load org data', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateGrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGradeError(null);
+    setIsSubmitting(true);
+    try {
+      await employeeService.createGrade({
+        code: gradeForm.code.trim().toUpperCase(),
+        name: gradeForm.name.trim(),
+        rank: gradeForm.rank ? Number(gradeForm.rank) : undefined,
+        description: gradeForm.description.trim() || undefined,
+      });
+      setIsAddGradeOpen(false);
+      setGradeForm({ code: '', name: '', rank: '', description: '' });
+      const r = await employeeService.getGrades();
+      setGrades(r.grades);
+    } catch (err: any) {
+      setGradeError(err.message || 'Error creating grade');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -272,190 +312,63 @@ export const OrganizationPage: React.FC = () => {
     }
   };
 
-  const renderTree = (node: OrgTreeNode, level: number = 0) => {
-    const isThirdRowOrDeeper = level >= 2;
-
-    return (
-      <div key={node.employeeId} className="flex flex-col items-center w-full">
-        {/* Node Card */}
-        {isThirdRowOrDeeper ? (
-          /* Row 3+ Card: Only Employee Name (all other details removed) */
-          <div className="flex items-center justify-center px-3.5 py-3 rounded-xl border border-slate-200 bg-white shadow-2xs transition-all hover:shadow-md hover:border-[#039583] hover:bg-slate-50/80 w-full min-h-[46px] text-center">
-            <span className="font-semibold text-xs text-slate-900 text-center leading-snug break-words">
-              {node.name}
-            </span>
-          </div>
-        ) : (
-          /* Row 1 & Row 2 Card: Full details without status / 'active' badge */
-          <div
-            className={`flex items-center gap-3 p-3.5 rounded-xl border bg-white shadow-xs transition-all hover:shadow-md hover:border-[#039583] w-full max-w-sm ${
-              level === 0
-                ? 'border-indigo-300 bg-gradient-to-r from-indigo-50/80 to-white shadow-sm ring-2 ring-indigo-500/20'
-                : 'border-slate-200'
-            }`}
-          >
-            <div className="w-9 h-9 rounded-full bg-[#023b77] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-              {node.avatarInitials}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-xs text-slate-900 truncate">{node.name}</span>
-                <span className="text-[10px] text-slate-400 font-mono">({node.employeeCode})</span>
-                {level === 0 && (
-                  <span className="text-[9px] font-bold text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded font-mono uppercase tracking-wider">
-                    Root
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-600 truncate mt-0.5">
-                {node.designation} · <strong className="font-medium text-slate-700">{node.department}</strong>
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Children (Flowchart Branches) */}
-        {node.reports && node.reports.length > 0 && (
-          <div className="flex flex-col items-center w-full relative">
-            {/* Vertical stem down from parent */}
-            <div className="w-0.5 h-6 bg-indigo-300" />
-
-            {/* Sub-nodes */}
-            {level === 0 ? (
-              /* Row 2: Direct reports of Root (Aditya, Arjun, Rajesh) */
-              <div className="flex flex-row items-start justify-center gap-8 w-full pt-4 relative">
-                {node.reports.map((child, idx) => {
-                  const isFirst = idx === 0;
-                  const isLast = idx === (node.reports?.length ?? 1) - 1;
-                  const isOnly = (node.reports?.length ?? 0) <= 1;
-
-                  return (
-                    <div
-                      key={child.employeeId}
-                      className={`flex flex-col items-center relative ${
-                        child.reports && child.reports.length > 0
-                          ? 'flex-1 min-w-[340px] max-w-5xl'
-                          : 'w-72 shrink-0'
-                      }`}
-                    >
-                      {/* Flowchart horizontal connector rail */}
-                      {!isOnly && (
-                        <>
-                          {!isFirst && <div className="absolute top-0 left-0 w-1/2 h-0.5 bg-indigo-300" />}
-                          {!isLast && <div className="absolute top-0 right-0 w-1/2 h-0.5 bg-indigo-300" />}
-                          <div className="w-2 h-2 rounded-full bg-indigo-400 absolute top-0 -mt-[3px] left-1/2 -ml-1 z-10" />
-                        </>
-                      )}
-                      {/* Flowchart vertical stem into child card */}
-                      <div className="w-0.5 h-5 bg-indigo-300" />
-                      {renderTree(child, level + 1)}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              /* Row 3+: Direct reports of Row 2 managers - Flowchart branched columns with connecting lines */
-              (() => {
-                const reports = node.reports || [];
-                const numCols = reports.length > 8 ? 4 : reports.length > 4 ? 3 : reports.length > 1 ? 2 : 1;
-                const columns: OrgTreeNode[][] = Array.from({ length: numCols }, () => []);
-                reports.forEach((child, i) => {
-                  columns[i % numCols].push(child);
-                });
-
-                return (
-                  <div className="flex flex-row items-start justify-center gap-4 w-full pt-4 relative max-w-5xl">
-                    {columns.map((col, colIdx) => {
-                      const isFirst = colIdx === 0;
-                      const isLast = colIdx === columns.length - 1;
-                      const isOnly = columns.length <= 1;
-
-                      return (
-                        <div
-                          key={colIdx}
-                          className="flex flex-col items-center relative flex-1 min-w-[170px] max-w-[240px]"
-                        >
-                          {/* Flowchart horizontal distribution rail */}
-                          {!isOnly && (
-                            <>
-                              {!isFirst && <div className="absolute top-0 left-0 w-1/2 h-0.5 bg-indigo-300" />}
-                              {!isLast && <div className="absolute top-0 right-0 w-1/2 h-0.5 bg-indigo-300" />}
-                              <div className="w-2 h-2 rounded-full bg-indigo-400 absolute top-0 -mt-[3px] left-1/2 -ml-1 z-10" />
-                            </>
-                          )}
-                          {/* Flowchart vertical stem down into column */}
-                          <div className="w-0.5 h-4 bg-indigo-300" />
-
-                          {/* Stacked employee name cards in this branch, connected by vertical flowchart lines */}
-                          <div className="flex flex-col items-center w-full">
-                            {col.map((emp, empIdx) => (
-                              <React.Fragment key={emp.employeeId}>
-                                {empIdx > 0 && <div className="w-0.5 h-3 bg-indigo-300 shrink-0" />}
-                                <div className="flex items-center justify-center px-3 py-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs transition-all hover:shadow-md hover:border-[#039583] hover:bg-slate-50 w-full min-h-[44px] text-center">
-                                  <span className="font-semibold text-xs text-slate-900 text-center leading-snug break-words">
-                                    {emp.name}
-                                  </span>
-                                </div>
-                              </React.Fragment>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="bg-[#023b77] text-white p-6 rounded-2xl border border-[#039583]/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
             Department and Organization Structure
           </h1>
         </div>
 
-        {user?.role === 'ADMIN' && subTab === 'departments' && (
+        {canManage && subTab === 'departments' && (
           <button
             onClick={() => setIsAddDeptOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-[#039583]"
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
           >
             <Plus className="w-4 h-4" />
             <span>Add Department</span>
           </button>
         )}
 
-        {user?.role === 'ADMIN' && subTab === 'subdepartments' && (
+        {canManage && subTab === 'subdepartments' && (
           <button
             onClick={() => setIsAddSubdeptOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-[#039583]"
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
           >
             <Plus className="w-4 h-4" />
             <span>Add Sub-Department</span>
           </button>
         )}
 
-        {user?.role === 'ADMIN' && subTab === 'designations' && (
+        {canManage && subTab === 'designations' && (
           <button
             onClick={() => setIsAddDesignationOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-[#039583]"
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
           >
             <Plus className="w-4 h-4" />
             <span>Add Designation</span>
           </button>
         )}
 
-        {user?.role === 'ADMIN' && subTab === 'locations' && (
+        {canManage && subTab === 'grades' && (
+          <button
+            onClick={() => {
+              setGradeError(null);
+              setIsAddGradeOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Grade</span>
+          </button>
+        )}
+
+        {canManage && subTab === 'locations' && (
           <button
             onClick={() => setIsAddLocationOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-[#039583]"
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
           >
             <Plus className="w-4 h-4" />
             <span>Add Office Location</span>
@@ -468,7 +381,7 @@ export const OrganizationPage: React.FC = () => {
         <button
           onClick={() => setSubTab('hierarchy')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            subTab === 'hierarchy' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'hierarchy' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <GitFork className="w-3.5 h-3.5" />
@@ -477,7 +390,7 @@ export const OrganizationPage: React.FC = () => {
         <button
           onClick={() => setSubTab('departments')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            subTab === 'departments' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'departments' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <Building2 className="w-3.5 h-3.5" />
@@ -486,7 +399,7 @@ export const OrganizationPage: React.FC = () => {
         <button
           onClick={() => setSubTab('subdepartments')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            subTab === 'subdepartments' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'subdepartments' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <Layers className="w-3.5 h-3.5" />
@@ -495,7 +408,7 @@ export const OrganizationPage: React.FC = () => {
         <button
           onClick={() => setSubTab('designations')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-            subTab === 'designations' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'designations' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <Briefcase className="w-3.5 h-3.5" />
@@ -504,16 +417,25 @@ export const OrganizationPage: React.FC = () => {
         <button
           onClick={() => setSubTab('locations')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-            subTab === 'locations' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'locations' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <MapPin className="w-3.5 h-3.5" />
           <span>Locations ({locations.length})</span>
         </button>
         <button
+          onClick={() => setSubTab('grades')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            subTab === 'grades' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Award className="w-3.5 h-3.5" />
+          <span>Grades ({grades.length})</span>
+        </button>
+        <button
           onClick={() => setSubTab('managers')}
           className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-            subTab === 'managers' ? 'bg-[#023b77] text-white' : 'text-slate-600 hover:bg-slate-100'
+            subTab === 'managers' ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <Users className="w-3.5 h-3.5" />
@@ -534,10 +456,8 @@ export const OrganizationPage: React.FC = () => {
 
           {loading ? (
             <p className="text-xs text-slate-500 py-8 text-center">Loading hierarchy structure...</p>
-          ) : hierarchy ? (
-            <div className="py-4 space-y-3 w-full overflow-x-auto">
-              <div className="min-w-[1020px] mx-auto pb-4">{renderTree(hierarchy)}</div>
-            </div>
+          ) : hierarchy || unassigned.length > 0 ? (
+            <OrgChart root={hierarchy} unassigned={unassigned} />
           ) : (
             <p className="text-xs text-slate-500 py-8 text-center">No hierarchy nodes found</p>
           )}
@@ -588,14 +508,14 @@ export const OrganizationPage: React.FC = () => {
                   placeholder="Search sub-departments..."
                   value={subdeptSearch}
                   onChange={(e) => setSubdeptSearch(e.target.value)}
-                  className="pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl w-60 focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="pl-9 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl w-60 focus:outline-none focus:ring-1 focus:ring-primary/25"
                 />
               </div>
 
               <select
                 value={subdeptDeptFilter}
                 onChange={(e) => setSubdeptDeptFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-slate-900 bg-white"
+                className="px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-primary/25 bg-white"
               >
                 <option value="ALL">All Parent Departments</option>
                 {departments.map((d) => (
@@ -696,7 +616,7 @@ export const OrganizationPage: React.FC = () => {
                 onClick={() => setDesigView('ACTIVE')}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   desigView === 'ACTIVE'
-                    ? 'bg-slate-900 text-white shadow-xs'
+                    ? 'bg-primary text-white shadow-xs'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
@@ -706,7 +626,7 @@ export const OrganizationPage: React.FC = () => {
                 onClick={() => setDesigView('HISTORY')}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   desigView === 'HISTORY'
-                    ? 'bg-slate-900 text-white shadow-xs'
+                    ? 'bg-primary text-white shadow-xs'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
@@ -730,7 +650,7 @@ export const OrganizationPage: React.FC = () => {
                     <th className="py-3 px-4">Associated Department</th>
                     <th className="py-3 px-4">Band / Level</th>
                     <th className="py-3 px-4">Active Roles</th>
-                    {user?.role === 'ADMIN' && <th className="py-3 px-4 text-right">Actions</th>}
+                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -752,7 +672,7 @@ export const OrganizationPage: React.FC = () => {
                             {desig.memberCount} active
                           </span>
                         </td>
-                        {user?.role === 'ADMIN' && (
+                        {canManage && (
                           <td className="py-3.5 px-4 text-right">
                             <button
                               onClick={() => {
@@ -838,14 +758,14 @@ export const OrganizationPage: React.FC = () => {
                 key={loc._id}
                 className={`bg-white rounded-2xl border p-5 shadow-xs transition-all hover:shadow-md ${
                   loc.isHeadquarters
-                    ? 'border-[#039583]/50 ring-1 ring-[#039583]/30 bg-gradient-to-br from-teal-50/20 to-white'
+                    ? 'border-accent/50 ring-1 ring-accent/30 bg-primary-subtle'
                     : 'border-slate-200'
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-100 shrink-0 text-[#039583] mt-0.5">
-                      <MapPin className="w-5 h-5 text-[#039583]" />
+                    <div className="p-2.5 rounded-xl bg-brand-50 border border-brand-100 shrink-0 text-accent mt-0.5">
+                      <MapPin className="w-5 h-5 text-accent" />
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-slate-900 leading-snug">{loc.name}</h3>
@@ -874,13 +794,119 @@ export const OrganizationPage: React.FC = () => {
                     </div>
                   </div>
                   {loc.isHeadquarters && (
-                    <span className="text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded font-mono shrink-0 whitespace-nowrap">
+                    <span className="text-[10px] font-bold text-brand-700 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded font-mono shrink-0 whitespace-nowrap">
                       Head Office
                     </span>
                   )}
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Grades */}
+      {subTab === 'grades' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          {grades.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-500">
+              <Award className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              No grades yet.{canManage ? ' Use "Add Grade" to create bands such as L1, L2, M1.' : ''}
+            </div>
+          ) : (
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <th className="py-3 px-4">Code</th>
+                  <th className="py-3 px-4">Name</th>
+                  <th className="py-3 px-4">Rank</th>
+                  <th className="py-3 px-4">Employees</th>
+                  <th className="py-3 px-4">Description</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {grades.map((g) => (
+                  <tr key={g._id} className="hover:bg-slate-50/80">
+                    <td className="py-3 px-4 font-mono font-bold text-slate-900">{g.code}</td>
+                    <td className="py-3 px-4 text-slate-800">{g.name}</td>
+                    <td className="py-3 px-4 font-mono">{g.rank ?? '—'}</td>
+                    <td className="py-3 px-4 font-mono">{g.memberCount ?? 0}</td>
+                    <td className="py-3 px-4 text-slate-500">{g.description || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {/* Add Grade Modal */}
+      {isAddGradeOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <h3 className="text-sm font-bold text-slate-900">Add Grade</h3>
+              <button onClick={() => setIsAddGradeOpen(false)} aria-label="Close" className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateGrade} className="p-5 space-y-3 text-xs">
+              {gradeError && (
+                <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg">
+                  {gradeError}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700">Code *</label>
+                  <input
+                    required
+                    maxLength={10}
+                    value={gradeForm.code}
+                    onChange={(e) => setGradeForm({ ...gradeForm, code: e.target.value.toUpperCase() })}
+                    placeholder="L3"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700">Rank</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={gradeForm.rank}
+                    onChange={(e) => setGradeForm({ ...gradeForm, rank: e.target.value })}
+                    placeholder="3"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">Name *</label>
+                <input
+                  required
+                  value={gradeForm.name}
+                  onChange={(e) => setGradeForm({ ...gradeForm, name: e.target.value })}
+                  placeholder="Senior Associate"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700">Description</label>
+                <input
+                  value={gradeForm.description}
+                  onChange={(e) => setGradeForm({ ...gradeForm, description: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+                <button type="button" onClick={() => setIsAddGradeOpen(false)} className="px-4 py-2 font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
+                  Cancel
+                </button>
+                <button type="submit" disabled={isSubmitting} className="px-5 py-2 font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 rounded-lg cursor-pointer">
+                  {isSubmitting ? 'Saving...' : 'Add Grade'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -946,7 +972,7 @@ export const OrganizationPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg"
                 >
                   {isSubmitting ? 'Creating...' : 'Create Department'}
                 </button>
@@ -986,7 +1012,7 @@ export const OrganizationPage: React.FC = () => {
                   onChange={(e) =>
                     setSubdeptForm({ ...subdeptForm, departmentName: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary/25"
                 >
                   {departments.map((d) => (
                     <option key={d._id} value={d.name}>
@@ -1005,7 +1031,7 @@ export const OrganizationPage: React.FC = () => {
                   required
                   value={subdeptForm.name}
                   onChange={(e) => setSubdeptForm({ ...subdeptForm, name: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
                   placeholder="e.g. Frontend Core, Cloud Infra, ML Ops"
                 />
               </div>
@@ -1020,7 +1046,7 @@ export const OrganizationPage: React.FC = () => {
                   onChange={(e) =>
                     setSubdeptForm({ ...subdeptForm, code: e.target.value.toUpperCase() })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
                   placeholder="e.g. ENG-FE (auto-generated if empty)"
                 />
               </div>
@@ -1033,7 +1059,7 @@ export const OrganizationPage: React.FC = () => {
                   onChange={(e) =>
                     setSubdeptForm({ ...subdeptForm, description: e.target.value })
                   }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
                   placeholder="Focusing on core user interface components and client apps..."
                 />
               </div>
@@ -1049,7 +1075,7 @@ export const OrganizationPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg cursor-pointer disabled:opacity-50"
                 >
                   {isSubmitting ? 'Creating...' : 'Create Sub-Department'}
                 </button>
@@ -1085,7 +1111,7 @@ export const OrganizationPage: React.FC = () => {
                   required
                   value={desigForm.title}
                   onChange={(e) => setDesigForm({ ...desigForm, title: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-slate-900"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
                   placeholder="e.g. Lead AI Research Engineer"
                 />
               </div>
@@ -1181,7 +1207,7 @@ export const OrganizationPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg cursor-pointer disabled:opacity-50"
                 >
                   {isSubmitting ? 'Creating...' : 'Create Designation'}
                 </button>
@@ -1346,7 +1372,7 @@ export const OrganizationPage: React.FC = () => {
                           type="checkbox"
                           checked={locForm.departments.includes(d.name)}
                           onChange={() => toggleLocDepartment(d.name)}
-                          className="rounded border-slate-300 text-[#039583] focus:ring-[#039583]"
+                          className="rounded border-slate-300 text-accent focus:ring-accent"
                         />
                         <span>{d.name}</span>
                       </label>
@@ -1365,7 +1391,7 @@ export const OrganizationPage: React.FC = () => {
                             type="checkbox"
                             checked={locForm.subdepartments.includes(s.name)}
                             onChange={() => toggleLocSubdepartment(s)}
-                            className="rounded border-slate-300 text-[#039583] focus:ring-[#039583]"
+                            className="rounded border-slate-300 text-accent focus:ring-accent"
                           />
                           <span>
                             {s.name} <span className="text-slate-400">({s.departmentName})</span>
@@ -1383,7 +1409,7 @@ export const OrganizationPage: React.FC = () => {
                   id="isHeadquarters"
                   checked={locForm.isHeadquarters}
                   onChange={(e) => setLocForm({ ...locForm, isHeadquarters: e.target.checked })}
-                  className="rounded border-slate-300 text-[#039583] focus:ring-[#039583]"
+                  className="rounded border-slate-300 text-accent focus:ring-accent"
                 />
                 <label htmlFor="isHeadquarters" className="text-xs text-slate-700 font-medium cursor-pointer">
                   Set as Primary Head Office
@@ -1401,7 +1427,7 @@ export const OrganizationPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg cursor-pointer"
+                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg cursor-pointer"
                 >
                   {isSubmitting ? 'Adding...' : 'Add Location'}
                 </button>
@@ -1430,10 +1456,10 @@ export const OrganizationPage: React.FC = () => {
                 const isExpanded = !!expandedManagers[mgr.employeeId];
                 const teamCount = mgr.reports ? mgr.reports.length : 0;
                 return (
-                  <div key={mgr.employeeId} className="border border-slate-200 rounded-2xl p-5 bg-white shadow-xs hover:border-[#039583] transition-all space-y-4">
+                  <div key={mgr.employeeId} className="border border-slate-200 rounded-2xl p-5 bg-white shadow-xs hover:border-accent transition-all space-y-4">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3.5 cursor-pointer flex-1" onClick={() => setExpandedManagers(prev => ({ ...prev, [mgr.employeeId]: !prev[mgr.employeeId] }))}>
-                        <div className="w-11 h-11 rounded-full bg-[#023b77] text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-sm">
+                        <div className="w-11 h-11 rounded-full bg-primary text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-sm">
                           {mgr.avatarInitials}
                         </div>
                         <div>
@@ -1450,7 +1476,7 @@ export const OrganizationPage: React.FC = () => {
 
                       <button
                         onClick={() => setContactManagerModal(mgr)}
-                        className="px-3 py-1.5 bg-[#039583] hover:bg-[#023b77] text-white rounded-xl text-xs font-semibold transition-colors shadow-xs cursor-pointer flex items-center gap-1.5 shrink-0"
+                        className="px-3 py-1.5 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-semibold transition-colors shadow-xs cursor-pointer flex items-center gap-1.5 shrink-0"
                         title="Send email message to manager"
                       >
                         <Users className="w-3.5 h-3.5" />
@@ -1462,7 +1488,7 @@ export const OrganizationPage: React.FC = () => {
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
                       <button
                         onClick={() => setExpandedManagers(prev => ({ ...prev, [mgr.employeeId]: !prev[mgr.employeeId] }))}
-                        className="text-xs font-semibold text-[#023b77] hover:underline flex items-center gap-1 cursor-pointer"
+                        className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 cursor-pointer"
                       >
                         <span>{isExpanded ? 'Hide Team Members' : 'Show Team Members'}</span>
                         <ChevronRight className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
@@ -1531,7 +1557,7 @@ export const OrganizationPage: React.FC = () => {
                   value={contactSubject}
                   onChange={(e) => setContactSubject(e.target.value)}
                   placeholder="e.g. Project Update / Leave Query"
-                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#023b77]"
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
 
@@ -1543,7 +1569,7 @@ export const OrganizationPage: React.FC = () => {
                   value={contactMessage}
                   onChange={(e) => setContactMessage(e.target.value)}
                   placeholder="Write your message here..."
-                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#023b77]"
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
 
@@ -1564,7 +1590,7 @@ export const OrganizationPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSendingContact}
-                  className="px-5 py-2 rounded-xl bg-[#023b77] hover:bg-[#039583] text-white text-xs font-bold transition-colors cursor-pointer shadow-xs disabled:opacity-50"
+                  className="px-5 py-2 rounded-xl bg-primary hover:bg-primary text-white text-xs font-bold transition-colors cursor-pointer shadow-xs disabled:opacity-50"
                 >
                   {isSendingContact ? 'Sending Email...' : 'Send Message'}
                 </button>

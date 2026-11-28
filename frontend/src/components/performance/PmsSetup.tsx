@@ -2,14 +2,29 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, BellRing, CalendarRange, Edit2, Layers, ListChecks, MessageCircleQuestion, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { BulkUpload, RemindersPanel } from './PmsTools';
 import { pmsService, CompetencyInput, CycleInput, KpiInput, TemplateInput } from '../../services/pmsService';
-import { Competency, KpiLibraryItem, PmsCycle, PmsTemplate, Question360 } from '../../types/pms';
+import { Competency, CycleEligibility, KpiLibraryItem, PmsCycle, PmsTemplate, Question360 } from '../../types/pms';
+import { employeeService } from '../../services/employeeService';
+
+const EMPLOYMENT_TYPES: [string, string][] = [
+  ['FULL_TIME', 'Full time'],
+  ['PART_TIME', 'Part time'],
+  ['CONTRACT', 'Contract'],
+  ['INTERN', 'Intern'],
+];
+const DEFAULT_ELIGIBILITY: CycleEligibility = {
+  joinedOnOrBefore: null,
+  employmentTypes: ['FULL_TIME', 'PART_TIME'],
+  departments: [],
+  excludeProbation: false,
+  excludeNotice: true,
+};
 import { ReasonDialog } from './GoalSheetView';
 
 const GRADE_OPTIONS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'];
 
-const inputCls = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-slate-900';
+const inputCls = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary/25';
 const labelCls = 'block text-xs font-semibold text-slate-700';
-const btnPrimary = 'px-4 py-2 text-xs font-bold text-white bg-[#023b77] hover:bg-[#012a52] rounded-lg cursor-pointer disabled:opacity-50';
+const btnPrimary = 'px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-navy rounded-lg cursor-pointer disabled:opacity-50';
 const btnGhost = 'px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer';
 const fmtDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
@@ -41,7 +56,7 @@ const SectionHeader: React.FC<{ title: string; hint: string; action?: React.Reac
 );
 
 const AddButton: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (
-  <button type="button" onClick={onClick} className="flex items-center gap-2 px-4 py-2 bg-[#039583] hover:bg-[#027a6b] text-white rounded-xl text-xs font-bold cursor-pointer self-start sm:self-auto">
+  <button type="button" onClick={onClick} className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold cursor-pointer self-start sm:self-auto">
     <Plus className="w-4 h-4" /> {label}
   </button>
 );
@@ -58,9 +73,27 @@ const CycleForm: React.FC<{ cycle?: PmsCycle; onClose: () => void; onSaved: () =
   const nextYear = new Date().getMonth() >= 3 ? new Date().getFullYear() + 1 : new Date().getFullYear();
   const [form, setForm] = useState<CycleInput>(
     cycle
-      ? { name: cycle.name, year: cycle.year, startDate: cycle.startDate, endDate: cycle.endDate, phases: cycle.phases }
-      : { name: '', year: nextYear, startDate: `${nextYear}-04-01`, endDate: `${nextYear + 1}-03-31`, phases: [] }
+      ? { name: cycle.name, year: cycle.year, startDate: cycle.startDate, endDate: cycle.endDate, phases: cycle.phases, eligibility: cycle.eligibility || DEFAULT_ELIGIBILITY }
+      : {
+          name: '',
+          year: nextYear,
+          startDate: `${nextYear}-04-01`,
+          endDate: `${nextYear + 1}-03-31`,
+          phases: [],
+          // Default cut-off: joined at least three months before the cycle ends
+          eligibility: { ...DEFAULT_ELIGIBILITY, joinedOnOrBefore: `${nextYear}-12-31` },
+        }
   );
+  const [deptNames, setDeptNames] = useState<string[]>([]);
+  useEffect(() => {
+    employeeService
+      .getDepartments()
+      .then((r) => setDeptNames(r.departments.map((d) => d.name)))
+      .catch(() => setDeptNames([]));
+  }, []);
+  const elig = form.eligibility || DEFAULT_ELIGIBILITY;
+  const setElig = (patch: Partial<CycleEligibility>) => setForm((f) => ({ ...f, eligibility: { ...(f.eligibility || DEFAULT_ELIGIBILITY), ...patch } }));
+  const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -112,6 +145,57 @@ const CycleForm: React.FC<{ cycle?: PmsCycle; onClose: () => void; onSaved: () =
             <input id="cy-end" type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} className={inputCls} />
           </div>
         </div>
+
+        <fieldset className="border border-slate-200 rounded-xl p-4 space-y-3">
+          <legend className={`${labelCls} px-1`}>Eligibility: who gets the appraisal form</legend>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cy-joined" className={labelCls}>Joined on or before</label>
+              <input
+                id="cy-joined"
+                type="date"
+                value={elig.joinedOnOrBefore || ''}
+                onChange={(e) => setElig({ joinedOnOrBefore: e.target.value || null })}
+                className={inputCls}
+              />
+              <p className="text-[11px] text-slate-400 mt-1">Leave empty to include everyone regardless of joining date.</p>
+            </div>
+            <div>
+              <p className={labelCls}>Employment types *</p>
+              <div className="flex flex-wrap gap-3 mt-1.5 text-xs">
+                {EMPLOYMENT_TYPES.map(([value, label]) => (
+                  <label key={value} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={elig.employmentTypes.includes(value)} onChange={() => setElig({ employmentTypes: toggle(elig.employmentTypes, value) })} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-4 text-xs">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={elig.excludeNotice} onChange={(e) => setElig({ excludeNotice: e.target.checked })} />
+              Exclude employees serving notice
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={elig.excludeProbation} onChange={(e) => setElig({ excludeProbation: e.target.checked })} />
+              Exclude employees on probation
+            </label>
+          </div>
+          {deptNames.length > 0 && (
+            <div>
+              <p className={labelCls}>Departments (none ticked = all departments)</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-1.5 text-xs">
+                {deptNames.map((d) => (
+                  <label key={d} className="flex items-center gap-1.5 cursor-pointer">
+                    <input type="checkbox" checked={elig.departments.includes(d)} onChange={() => setElig({ departments: toggle(elig.departments, d) })} />
+                    {d}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </fieldset>
 
         <div>
           <p className={labelCls}>Phase dates and deadlines</p>
@@ -200,6 +284,7 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
   const [form, setForm] = useState<{ cycle?: PmsCycle } | null>(null);
   const [windowFor, setWindowFor] = useState<PmsCycle | null>(null);
   const [closing, setClosing] = useState<PmsCycle | null>(null);
+  const [reopeningCycle, setReopeningCycle] = useState<PmsCycle | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => pmsService.getCycles().then((r) => setCycles(r.cycles));
@@ -240,6 +325,7 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {fmtDate(c.startDate)} – {fmtDate(c.endDate)}
+                  {c.eligibleCount != null && <> · <strong className="text-slate-700">{c.eligibleCount}</strong> eligible employees</>}
                   {c.status === 'ACTIVE' && current && <> · Current phase: <strong className="text-slate-700">{current.label}</strong> (due {fmtDate(current.end)})</>}
                 </p>
               </div>
@@ -249,8 +335,13 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
                     <Edit2 className="w-3.5 h-3.5" /> Edit dates
                   </button>
                 )}
+                {c.status === 'CLOSED' && (
+                  <button type="button" onClick={() => setReopeningCycle(c)} className="px-3 py-1.5 text-xs font-bold rounded-lg border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer">
+                    Re-open cycle
+                  </button>
+                )}
                 {c.status === 'DRAFT' && (
-                  <button type="button" onClick={() => act(() => pmsService.activateCycle(c._id))} className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[#039583] text-white hover:bg-[#027a6b] cursor-pointer">
+                  <button type="button" onClick={() => act(() => pmsService.activateCycle(c._id))} className="px-3 py-1.5 text-xs font-bold rounded-lg bg-primary text-white hover:bg-primary-hover cursor-pointer">
                     Activate
                   </button>
                 )}
@@ -277,7 +368,7 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
                   <button
                     type="button"
                     onClick={() => window.confirm('Release 360° reports to employees?') && act(() => pmsService.release360(c._id))}
-                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[#039583] text-white hover:bg-[#027a6b] cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-primary text-white hover:bg-primary-hover cursor-pointer"
                   >
                     Release 360° results
                   </button>
@@ -307,7 +398,7 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
                     key={p.key}
                     title={`${fmtDate(p.start)} – ${fmtDate(p.end)}`}
                     className={`px-2 py-1 rounded-lg text-[10px] font-semibold border ${
-                      state === 'now' && c.status === 'ACTIVE' ? 'bg-[#023b77] text-white border-[#023b77]' : state === 'past' ? 'bg-slate-50 text-slate-400 border-slate-100' : 'bg-white text-slate-600 border-slate-200'
+                      state === 'now' && c.status === 'ACTIVE' ? 'bg-primary text-white border-primary' : state === 'past' ? 'bg-slate-50 text-slate-400 border-slate-100' : 'bg-white text-slate-600 border-slate-200'
                     }`}
                   >
                     {p.label} · {fmtDate(p.end).slice(0, 6)}
@@ -320,6 +411,20 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
       })}
       {form && <CycleForm cycle={form.cycle} onClose={() => setForm(null)} onSaved={() => { setForm(null); refresh(); }} />}
       {windowFor && <RevisionWindowForm cycle={windowFor} onClose={() => setWindowFor(null)} onSaved={() => { setWindowFor(null); refresh(); }} />}
+      {reopeningCycle && (
+        <ReasonDialog
+          title={`Re-open ${reopeningCycle.name}`}
+          label="Reason for re-opening the cycle (recorded in the audit log)"
+          confirmLabel="Re-open cycle"
+          required
+          onCancel={() => setReopeningCycle(null)}
+          onConfirm={async (r) => {
+            await pmsService.reopenCycle(reopeningCycle._id, r);
+            setReopeningCycle(null);
+            refresh();
+          }}
+        />
+      )}
       {closing && (
         <ReasonDialog
           title={`Close ${closing.name}`}
@@ -378,7 +483,7 @@ const TemplateForm: React.FC<{ template?: PmsTemplate; onClose: () => void; onSa
                 key={g}
                 type="button"
                 onClick={() => toggleGrade(g)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${form.grades.includes(g) ? 'bg-[#023b77] text-white border-[#023b77]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${form.grades.includes(g) ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
               >
                 {g}
               </button>
@@ -432,12 +537,12 @@ const TemplatesPanel: React.FC = () => {
               <div>
                 <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   {t.name}
-                  {t.isDefault && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-[#039583]/10 text-[#027a6b]">Default</span>}
+                  {t.isDefault && <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-accent/10 text-primary-hover">Default</span>}
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">{t.grades.length ? `Grades ${t.grades.join(', ')}` : 'No grades assigned'}</p>
               </div>
               <div className="flex gap-1">
-                <button type="button" onClick={() => setForm({ template: t })} className="p-1.5 rounded-lg text-slate-400 hover:text-[#023b77] hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${t.name}`}>
+                <button type="button" onClick={() => setForm({ template: t })} className="p-1.5 rounded-lg text-slate-400 hover:text-primary hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${t.name}`}>
                   <Edit2 className="w-3.5 h-3.5" />
                 </button>
                 {!t.isDefault && (
@@ -458,13 +563,13 @@ const TemplatesPanel: React.FC = () => {
               </div>
             </div>
             <div className="mt-4 flex h-2.5 rounded-full overflow-hidden bg-slate-100">
-              <div className="bg-[#023b77]" style={{ width: `${t.kpiWeight}%` }} />
-              <div className="bg-[#039583]" style={{ width: `${t.competencyWeight}%` }} />
+              <div className="bg-primary" style={{ width: `${t.kpiWeight}%` }} />
+              <div className="bg-primary" style={{ width: `${t.competencyWeight}%` }} />
               <div className="bg-amber-400" style={{ width: `${t.feedback360Weight}%` }} />
             </div>
             <div className="mt-2 flex gap-4 text-[11px] text-slate-600">
-              <span><span className="inline-block w-2 h-2 rounded-full bg-[#023b77] mr-1" />KPI {t.kpiWeight}%</span>
-              <span><span className="inline-block w-2 h-2 rounded-full bg-[#039583] mr-1" />Competency {t.competencyWeight}%</span>
+              <span><span className="inline-block w-2 h-2 rounded-full bg-primary mr-1" />KPI {t.kpiWeight}%</span>
+              <span><span className="inline-block w-2 h-2 rounded-full bg-primary mr-1" />Competency {t.competencyWeight}%</span>
               <span><span className="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1" />360° {t.feedback360Weight}%</span>
             </div>
           </div>
@@ -551,7 +656,7 @@ const KpiLibraryPanel: React.FC = () => {
       <SectionHeader title="KPI library" hint="Master list of KRAs and KPIs that managers and employees pick from." action={<AddButton label="Add KPI" onClick={() => setForm({})} />} />
       <div className="flex flex-wrap gap-1.5">
         {['ALL', ...departments].map((d) => (
-          <button key={d} type="button" onClick={() => setDept(d)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${dept === d ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
+          <button key={d} type="button" onClick={() => setDept(d)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${dept === d ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
             {d === 'ALL' ? `All (${items.length})` : d}
           </button>
         ))}
@@ -585,7 +690,7 @@ const KpiLibraryPanel: React.FC = () => {
                 </td>
                 <td className="py-2.5 px-4">
                   <div className="flex gap-1 justify-end">
-                    <button type="button" onClick={() => setForm({ kpi: k })} className="p-1.5 rounded-lg text-slate-400 hover:text-[#023b77] hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${k.kpi}`}>
+                    <button type="button" onClick={() => setForm({ kpi: k })} className="p-1.5 rounded-lg text-slate-400 hover:text-primary hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${k.kpi}`}>
                       <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
@@ -678,7 +783,7 @@ const CompetenciesPanel: React.FC = () => {
               {c.description && <p className="text-xs text-slate-600 mt-1.5">{c.description}</p>}
             </div>
             <div className="flex gap-1 shrink-0">
-              <button type="button" onClick={() => setForm({ item: c })} className="p-1.5 rounded-lg text-slate-400 hover:text-[#023b77] hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${c.name}`}>
+              <button type="button" onClick={() => setForm({ item: c })} className="p-1.5 rounded-lg text-slate-400 hover:text-primary hover:bg-slate-100 cursor-pointer" aria-label={`Edit ${c.name}`}>
                 <Edit2 className="w-3.5 h-3.5" />
               </button>
               <button
@@ -750,7 +855,7 @@ const QuestionsPanel: React.FC = () => {
               </p>
             </div>
             <div className="flex gap-1 shrink-0">
-              <button type="button" onClick={() => setForm({ q, text: q.text, competencyId: q.competencyId })} className="p-1.5 rounded-lg text-slate-400 hover:text-[#023b77] hover:bg-slate-100 cursor-pointer" aria-label="Edit question">
+              <button type="button" onClick={() => setForm({ q, text: q.text, competencyId: q.competencyId })} className="p-1.5 rounded-lg text-slate-400 hover:text-primary hover:bg-slate-100 cursor-pointer" aria-label="Edit question">
                 <Edit2 className="w-3.5 h-3.5" />
               </button>
               <button
@@ -822,7 +927,7 @@ export const PmsSetup: React.FC<{ onChanged: () => void }> = ({ onChanged }) => 
             key={id}
             type="button"
             onClick={() => setTab(id)}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${tab === id ? 'bg-white text-[#023b77] shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${tab === id ? 'bg-white text-primary shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
           >
             <Icon className="w-3.5 h-3.5" /> {label}
           </button>
