@@ -30,11 +30,13 @@ READ_ALL = ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")
 # Who may record a new asset into stock. HR can add assets, but issuing, returns,
 # transfers, recoveries and write-offs stay with ASSET_ADMIN (maker-checker).
 ASSET_CREATORS = ASSET_ADMIN + ("HR",)
-TYPES = ("LAPTOP", "DESKTOP", "MONITOR", "PHONE", "SIM", "TABLET", "HEADSET", "CHARGER", "CHAIR", "DESK", "CABINET",
-         "SOFTWARE_LICENSE", "SUBSCRIPTION", "CAR", "BIKE", "OTHER")
-DEFAULT_LIFE = {"LAPTOP": 3, "DESKTOP": 3, "MONITOR": 5, "PHONE": 2, "SIM": 1, "TABLET": 3, "HEADSET": 2, "CHARGER": 2,
-                "CHAIR": 10, "DESK": 10, "CABINET": 10, "SOFTWARE_LICENSE": 1, "SUBSCRIPTION": 1, "CAR": 8, "BIKE": 8, "OTHER": 5}
 HELD = ("ALLOCATED", "REPORTED_LOST", "REPORTED_DAMAGED")
+
+
+def asset_types() -> dict:
+    """{type: useful life in years}, managed by admins in System Settings > Categories."""
+    from app.routes.admin import system_settings
+    return system_settings()["categories"]["assetTypes"]
 
 
 def _id(p: str) -> str:
@@ -95,6 +97,11 @@ def _view(a: dict, user: dict) -> dict:
 
 # ------------------------------------------------------------------ master
 
+@router.get("/assets/types")
+async def list_asset_types(_: dict = Depends(require_auth)):
+    return {"types": list(asset_types())}
+
+
 @router.get("/assets")
 async def list_assets(employeeId: Optional[str] = None, status: Optional[str] = None, user: dict = Depends(require_auth)):
     me = my_employee_id(user)
@@ -104,7 +111,7 @@ async def list_assets(employeeId: Optional[str] = None, status: Optional[str] = 
     rows = [a for a in rows if _visible(a, user) and (not employeeId or a.get("employeeId") == employeeId) and (not status or a.get("status") == status)]
     if user.get("role") not in READ_ALL and not employeeId:
         rows = [a for a in rows if a.get("employeeId") == me]
-    return {"assets": [_view(a, user) for a in sorted(rows, key=lambda a: a.get("assetTag") or "")], "types": TYPES,
+    return {"assets": [_view(a, user) for a in sorted(rows, key=lambda a: a.get("assetTag") or "")], "types": list(asset_types()),
             "canManage": user.get("role") in ASSET_ADMIN}
 
 
@@ -131,7 +138,7 @@ async def create_asset(request: Request, user: dict = Depends(require_role(*ASSE
     a_type = js_str(b.get("type") or "").upper()
     name, tag, serial = (js_str(b.get(k) or "").strip() for k in ("name", "assetTag", "serialNumber"))
     vendor = js_str(b.get("vendor") or "").strip()
-    if a_type not in TYPES:
+    if a_type not in asset_types():
         errors.append("Choose a valid asset type.")
     if not name:
         errors.append("Asset name / model is required.")
@@ -160,7 +167,7 @@ async def create_asset(request: Request, user: dict = Depends(require_role(*ASSE
     method = b.get("depreciationMethod") if b.get("depreciationMethod") in ("SLM", "WDV") else "SLM"
     a = {"_id": aid, "type": a_type, "category": js_str(b.get("category") or "").upper() or None, "name": name, "assetTag": tag, "serialNumber": serial,
          "vendor": vendor, "invoiceNumber": js_str(b.get("invoiceNumber") or ""), "cost": round(cost, 2), "purchaseDate": purchase,
-         "depreciationMethod": method, "usefulLifeYears": float(b.get("usefulLifeYears") or DEFAULT_LIFE.get(a_type, 5)),
+         "depreciationMethod": method, "usefulLifeYears": float(b.get("usefulLifeYears") or asset_types().get(a_type, 5)),
          "wdvRate": float(b.get("wdvRate") or 40), "salvagePct": 5.0, "bookValue": round(cost, 2), "accumulatedDepreciation": 0.0,
          "status": "IN_STOCK", "employeeId": None, "recordedBy": actor_name(user), "recordedByUserId": user["_id"], "recordedAt": now_iso()}
     _hist(a, "RECORDED", user, cost=cost, vendor=vendor)
@@ -195,7 +202,7 @@ async def raise_request(request: Request, user: dict = Depends(require_auth)):
         raise ApiError(400, "No employee record linked to your login.")
     b = await read_body(request)
     a_type, reason = js_str(b.get("type") or "").upper(), js_str(b.get("reason") or "").strip()
-    if a_type not in TYPES or not reason:
+    if a_type not in asset_types() or not reason:
         raise ApiError(400, "Choose the asset type and give a reason.")
     approver = manager_of(me)
     rid = _id("areq")
@@ -454,7 +461,7 @@ async def run_depreciation(request: Request, user: dict = Depends(require_role("
         if a.get("depreciationMethod") == "WDV":
             book = max(salvage, cost * (1 - (a.get("wdvRate") or 40) / 100) ** years)
         else:
-            life = a.get("usefulLifeYears") or DEFAULT_LIFE.get(a.get("type"), 5)
+            life = a.get("usefulLifeYears") or asset_types().get(a.get("type"), 5)
             book = max(salvage, cost - (cost - salvage) * min(1.0, years / life))
         old = a.get("bookValue", cost)
         a.update({"bookValue": round(book, 2), "accumulatedDepreciation": round(cost - book, 2), "depreciatedAsOf": as_of})

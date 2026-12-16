@@ -22,7 +22,8 @@ from app.auth.module_access import read_roles, write_roles
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import audit, read_body
-from app.services.mailer import _shell, esc, send_mail
+from app.routes.leave import _legacy_balance
+from app.services.mailer import send_notice_mail as _email
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, num, rand_base36, today_str
@@ -72,29 +73,6 @@ def _notify(user_ids, title: str, message: str) -> None:
                 "_id": f"notif_{now_ms()}_{rand_base36(5)}", "recipientUserId": uid,
                 "title": title, "message": message, "type": "EXIT", "isRead": False, "createdAt": now_iso(),
             })
-
-
-async def _email(recipients: list, subject: str, intro: str, rows: list) -> list:
-    """Send one email per recipient ({name, email}); returns [{email, delivered}]."""
-    table = "".join(
-        f'<tr><td style="padding:6px 10px;border:1px solid #e2e8f0;background:#f8fafc;width:170px">{esc(k)}</td>'
-        f'<td style="padding:6px 10px;border:1px solid #e2e8f0">{esc(v)}</td></tr>'
-        for k, v in rows if v not in (None, "")
-    )
-    text_rows = "\n".join(f"{k}: {v}" for k, v in rows if v not in (None, ""))
-    results, seen = [], set()
-    for r in recipients:
-        email = (r.get("email") or "").strip()
-        if not email or email.lower() in seen:
-            continue
-        seen.add(email.lower())
-        html = _shell(subject, f"<p>Hi {esc(r.get('name') or 'there')},</p><p>{esc(intro)}</p>"
-                               f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">{table}</table>'
-                               "<p>Open the HRMS to take action.</p>")
-        result = await send_mail({"to": email, "subject": subject, "html": html,
-                                  "text": f"Hi {r.get('name') or 'there'},\n\n{intro}\n\n{text_rows}\n\nOpen the HRMS to take action."})
-        results.append({"email": email, "delivered": bool(result.get("delivered")), "simulated": bool(result.get("simulated"))})
-    return results
 
 
 def _recipient(user: Optional[dict], employee: Optional[dict] = None) -> Optional[dict]:
@@ -164,7 +142,7 @@ def suggest_settlement(sep: dict) -> dict:
     dim = _days_in_month(lwd)
 
     unpaid = gross_m / dim * lwd.day
-    el = modules_store.get_leave_balance(emp["_id"]).get("earned", {}) if emp else {}
+    el = _legacy_balance(emp["_id"]).get("earned", {}) if emp else {}
     el_days = max(0, int(num(el.get("remaining")) or 0))
     encash = el_days * basic_m / 26
 
@@ -354,6 +332,12 @@ async def withdraw_resignation(rid: str, user: dict = Depends(require_auth)):
     mgr_user = _user_for_employee(r.get("managerId"))
     _notify([u["_id"] for u in _hr_users()] + [(mgr_user or {}).get("_id")], "Resignation withdrawn",
             f"{r['employeeName']} withdrew their resignation.")
+    recipients = [_recipient(u) for u in _hr_users()] + [_recipient(mgr_user, db_store.employees.get(r.get("managerId") or ""))]
+    await _email([x for x in recipients if x], f"Resignation withdrawn: {r['employeeName']} ({r.get('employeeCode')})",
+                 f"{r['employeeName']} has withdrawn their resignation.",
+                 [("Employee", f"{r['employeeName']} ({r.get('employeeCode')})"), ("Department", r.get("department")),
+                  ("Resignation date", r.get("noticeDate")), ("Withdrawn on", today_str())],
+                 closing="No action is needed.")
     _lifecycle(r, today_str(), "Resignation submitted", "Resignation withdrawn", "Withdrawn by the employee", user, rid)
     audit(user, "RESIGNATION_WITHDRAWN", "EXIT", "Resignation", rid, {"employeeCode": r.get("employeeCode")})
     return {"success": True, "resignation": r}

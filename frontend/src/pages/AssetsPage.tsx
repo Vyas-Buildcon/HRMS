@@ -14,6 +14,13 @@ const READ_ALL = [...ADMINS, 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS'];
 // May record new assets (mirrors ASSET_CREATORS in the API). Issuing etc. stays admin-only.
 const CREATORS = [...ADMINS, 'HR'];
 
+/** Asset types as configured in System Settings. */
+const useAssetTypes = () => {
+  const [types, setTypes] = useState<string[]>([]);
+  useEffect(() => { api.get<any>('/assets/types').then((r) => setTypes(r.types)).catch(() => undefined); }, []);
+  return types;
+};
+
 export const AssetsPage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || '';
@@ -33,6 +40,7 @@ export const AssetsPage: React.FC = () => {
   const [emps, setEmps] = useState<Employee[]>([]);
   const [open, setOpen] = useState<any>(null);
   const [create, setCreate] = useState<any>(null);
+  const types = useAssetTypes();
   const me = user?.employee?._id || user?.employeeId;
 
   const load = () => {
@@ -51,7 +59,7 @@ export const AssetsPage: React.FC = () => {
   return (
     <div className="space-y-5">
       <PageHeader title="Assets" subtitle="Request, issue, acknowledge, return and track company assets. Records are never deleted; write-offs need Finance approval.">
-        {tab === 'all' && canCreate && <button className={btn(PRIMARY)} onClick={() => setCreate({ type: 'LAPTOP', name: '', assetTag: '', serialNumber: '', vendor: '', cost: '', purchaseDate: '', invoiceNumber: '', depreciationMethod: 'SLM' })}>Record asset</button>}
+        {tab === 'all' && canCreate && <button className={btn(PRIMARY)} onClick={() => setCreate({ type: types[0] || '', name: '', assetTag: '', serialNumber: '', vendor: '', cost: '', purchaseDate: '', invoiceNumber: '', depreciationMethod: 'SLM' })}>Record asset</button>}
       </PageHeader>
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
       <Msg msg={msg} />
@@ -117,7 +125,7 @@ export const AssetsPage: React.FC = () => {
       {create && (
         <Modal title="Record a new asset" onClose={() => setCreate(null)}>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <label>Type<select className={inputCls} value={create.type} onChange={(e) => setCreate({ ...create, type: e.target.value })}>{['LAPTOP', 'DESKTOP', 'MONITOR', 'PHONE', 'SIM', 'TABLET', 'HEADSET', 'CHAIR', 'SOFTWARE_LICENSE', 'CAR', 'OTHER'].map((t) => <option key={t}>{t}</option>)}</select></label>
+            <label>Type<select className={inputCls} value={create.type} onChange={(e) => setCreate({ ...create, type: e.target.value })}>{types.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}</select></label>
             {[['name', 'Make / model'], ['assetTag', 'Asset tag'], ['serialNumber', 'Serial number'], ['vendor', 'Vendor'], ['invoiceNumber', 'Invoice no.'], ['cost', 'Cost'], ['purchaseDate', 'Purchase date']].map(([k, l]) => (
               <label key={k}>{l}<input className={inputCls} type={k === 'cost' ? 'number' : k === 'purchaseDate' ? 'date' : 'text'} value={create[k]} onChange={(e) => setCreate({ ...create, [k]: e.target.value })} /></label>
             ))}
@@ -136,6 +144,7 @@ type SetMsg = { setMsg: (m: MsgState) => void };
 const Requests: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly }) => {
   const [rows, setRows] = useState<any[]>([]);
   const [f, setF] = useState<any>(null);
+  const types = useAssetTypes();
   const load = () => api.get<any>('/assets/requests').then((r) => setRows(r.requests)).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); }, []);
   const decide = async (r: any, decision: string) => {
@@ -145,7 +154,7 @@ const Requests: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly }
   };
   return (
     <div className={card}>
-      {!readOnly && <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={() => setF({ type: 'LAPTOP', reason: '' })}>Request an asset</button></div>}
+      {!readOnly && <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={() => setF({ type: types[0] || '', reason: '' })}>Request an asset</button></div>}
       <Table rows={rows} cols={[
         { key: 'employeeName', label: 'Employee' }, { key: 'type', label: 'Asset' }, { key: 'reason', label: 'Reason' },
         { key: 'approverName', label: 'Approver', render: (r) => r.approverName || 'Admin' }, { key: 'raisedAt', label: 'Raised', render: (r) => fmtDate(r.raisedAt) },
@@ -154,7 +163,7 @@ const Requests: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly }
       ]} />
       {f && (
         <Modal title="Request an asset" onClose={() => setF(null)}>
-          <label className="text-xs block">Type<select className={inputCls} value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>{['LAPTOP', 'MONITOR', 'PHONE', 'SIM', 'HEADSET', 'CHAIR', 'SOFTWARE_LICENSE', 'OTHER'].map((t) => <option key={t}>{t}</option>)}</select></label>
+          <label className="text-xs block">Type<select className={inputCls} value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>{types.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}</select></label>
           <label className="text-xs block">Reason<textarea className={inputCls} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></label>
           <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={() => api.post('/assets/requests', f).then(() => { setF(null); setMsg(okMsg('Request sent to your manager.')); load(); }).catch((e) => setMsg(errMsg(e)))}>Submit</button></div>
         </Modal>

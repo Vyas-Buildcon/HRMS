@@ -5,11 +5,11 @@ import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../../utils/ac
 import { Lock, Unlock, Upload, X } from 'lucide-react';
 
 /**
- * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
+ * Attendance requests (regularization / overtime / comp-off), the monthly gate pass, manager approvals, the month
  * summary that feeds payroll, and HR tools (bulk upload, devices, lock / unlock, settings).
  */
 
-type Kind = 'REGULARIZATION' | 'OVERTIME' | 'COMP_OFF';
+type Kind = 'REGULARIZATION' | 'OVERTIME' | 'COMP_OFF' | 'GATE_PASS';
 interface AttRequest {
   _id: string;
   kind: Kind;
@@ -22,11 +22,14 @@ interface AttRequest {
   days?: number;
   amount?: number;
   expiresOn?: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  minutes?: number;
+  leaveFrom?: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   approverName: string;
   decidedBy?: string;
   comment?: string;
   canDecide: boolean;
+  canCancel?: boolean;
 }
 interface SummaryRow {
   employeeId: string;
@@ -43,11 +46,18 @@ interface SummaryRow {
   approvedOvertimeHours: number;
 }
 
-const KIND_LABEL: Record<Kind, string> = { REGULARIZATION: 'Regularization (missed punch)', OVERTIME: 'Overtime', COMP_OFF: 'Comp-off' };
-const STATUS_STYLE: Record<string, string> = { PENDING: 'bg-amber-100 text-amber-800', APPROVED: 'bg-emerald-100 text-emerald-800', REJECTED: 'bg-rose-100 text-rose-800' };
+const KIND_LABEL: Record<Kind, string> = { REGULARIZATION: 'Regularization (missed punch)', OVERTIME: 'Overtime', COMP_OFF: 'Comp-off', GATE_PASS: 'Gate pass (leave early)' };
+const STATUS_STYLE: Record<string, string> = { PENDING: 'bg-amber-100 text-amber-800', APPROVED: 'bg-emerald-100 text-emerald-800', REJECTED: 'bg-rose-100 text-rose-800', CANCELLED: 'bg-slate-100 text-slate-600' };
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
+const GATE_PASS_MINUTES = 120; // default per month; the server sends and enforces the configured value
+const hoursText = (minutes: number) => `${minutes / 60} hour${minutes === 60 ? '' : 's'}`;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
+const today = () => new Date().toISOString().slice(0, 10);
+const monthEnd = () => {
+  const [y, m] = thisMonth().split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+};
 const ATT_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'];
 const DEVICE_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'];
 
@@ -68,6 +78,27 @@ export const AttendanceWorkflow: React.FC = () => {
   };
   useEffect(load, []);
 
+  const [rules, setRules] = useState({ passMinutes: GATE_PASS_MINUTES, lateMarks: 3 });
+  useEffect(() => {
+    request<{ settings: any }>('/attendance/settings')
+      .then((r) => setRules({ passMinutes: r.settings.gatePassHours * 60, lateMarks: r.settings.lateMarksAllowed }))
+      .catch(() => {});
+  }, [tab]);
+  const passLeft = rules.passMinutes - mine
+    .filter((r) => r.kind === 'GATE_PASS' && r.status === 'APPROVED' && r.date.startsWith(thisMonth()))
+    .reduce((sum, r) => sum + (r.minutes ?? GATE_PASS_MINUTES), 0);
+  const passOptions = Array.from({ length: Math.max(0, Math.floor(passLeft / 30)) }, (_, i) => (i + 1) / 2);
+  const cancelPass = async (r: AttRequest) => {
+    if (!window.confirm(`Cancel your gate pass for ${r.date}? You can then use the hours on another day this month.`)) return;
+    try {
+      await request(`/attendance/requests/${r._id}/cancel`, { method: 'POST' });
+      flash('Gate pass cancelled. Your manager has been informed.');
+      load();
+    } catch (err: any) {
+      flash(apiErrorMessages(err).join(' '), false);
+    }
+  };
+
   // raise
   const [form, setForm] = useState<{ kind: Kind; date: string; checkInTime: string; checkOutTime: string; hours: string; reason: string } | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -78,7 +109,7 @@ export const AttendanceWorkflow: React.FC = () => {
     try {
       await request('/attendance/requests', { method: 'POST', body: JSON.stringify({ ...form, hours: form.hours ? Number(form.hours) : undefined }) });
       setForm(null);
-      flash('Request sent to your manager for approval.');
+      flash(form.kind === 'GATE_PASS' ? 'Gate pass taken. Your manager has been informed.' : 'Request sent to your manager for approval.');
       load();
     } catch (err: any) {
       setErrors(apiErrorMessages(err));
@@ -115,10 +146,14 @@ export const AttendanceWorkflow: React.FC = () => {
           {r.kind === 'REGULARIZATION' && ` · ${r.checkInTime} – ${r.checkOutTime}`}
           {r.kind === 'OVERTIME' && ` · ${r.hours} h${r.amount ? ` · ₹${Math.round(r.amount).toLocaleString('en-IN')} to payroll` : ''}`}
           {r.kind === 'COMP_OFF' && ` · ${r.days} day(s)${r.expiresOn ? ` · expires ${r.expiresOn}` : ''}`}
+          {r.kind === 'GATE_PASS' && ` · ${hoursText(r.minutes ?? GATE_PASS_MINUTES)} early${r.leaveFrom ? ` · can leave from ${r.leaveFrom}` : ''}`}
         </p>
         <p className="text-slate-500">{r.reason}</p>
-        <p className="text-[11px] text-slate-400">Approver: {r.approverName}{r.decidedBy ? ` · ${r.status.toLowerCase()} by ${r.decidedBy}` : ''}{r.comment ? ` · "${r.comment}"` : ''}</p>
+        <p className="text-[11px] text-slate-400">{r.kind === 'GATE_PASS' ? 'Informed' : 'Approver'}: {r.approverName}{r.decidedBy ? ` · ${r.status.toLowerCase()} by ${r.decidedBy}` : ''}{r.comment ? ` · "${r.comment}"` : ''}</p>
       </div>
+      {r.canCancel && !readOnly && (
+        <button onClick={() => cancelPass(r)} className={btn('bg-white border border-slate-300 text-slate-700 shrink-0')}>Cancel gate pass</button>
+      )}
       {r.canDecide && !readOnly && (
         <div className="flex gap-2">
           <button onClick={() => { setErrors([]); setComment(''); setDeciding({ r, decision: 'APPROVED' }); }} className={btn('bg-emerald-600 text-white')}>Approve</button>
@@ -155,6 +190,20 @@ export const AttendanceWorkflow: React.FC = () => {
 
       {tab === 'requests' && (
         <div className="space-y-2">
+          <p className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-slate-700">
+            {rules.lateMarks} late mark{rules.lateMarks === 1 ? ' is' : 's are'} allowed each month. Every late day after that counts as a half day.
+          </p>
+          {rules.passMinutes > 0 && <div className="p-3.5 rounded-xl border border-sky-200 bg-sky-50 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-bold text-slate-900">Gate pass: {passLeft > 0 ? `${hoursText(passLeft)} left this month` : `all ${hoursText(rules.passMinutes)} used this month`}</p>
+              <p className="text-slate-600">You get {hoursText(rules.passMinutes)} a month to leave early, all at once or split over several days. No approval needed; your manager is informed. Unused hours don't carry over.</p>
+            </div>
+            {passLeft > 0 && (
+              <button onClick={() => { setErrors([]); setForm({ kind: 'GATE_PASS', date: today(), checkInTime: '09:00', checkOutTime: '18:00', hours: String(passLeft / 60), reason: '' }); }} className={btn('bg-primary text-white')}>
+                Use gate pass
+              </button>
+            )}
+          </div>}
           <p className="text-[11px] text-slate-500">Missed a punch, worked overtime or worked on a weekly off? Raise it here; nothing changes until your manager approves.</p>
           {mine.length ? mine.map((r) => row(r, false)) : <p className="text-xs text-slate-400">No requests yet.</p>}
         </div>
@@ -168,10 +217,10 @@ export const AttendanceWorkflow: React.FC = () => {
       {form && (
         <Dialog title="Raise attendance request" onClose={() => setForm(null)}>
           <form onSubmit={raise} className="space-y-3 text-xs">
-            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Kind })} aria-label="Request type" className={inputCls}>
-              {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+            <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Kind, hours: e.target.value === 'GATE_PASS' && passLeft > 0 ? String(passLeft / 60) : '' })} aria-label="Request type" className={inputCls}>
+              {(Object.keys(KIND_LABEL) as Kind[]).filter((k) => k !== 'GATE_PASS' || rules.passMinutes > 0).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
             </select>
-            <input type="date" required max={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="Date" className={inputCls} />
+            <input type="date" required min={form.kind === 'GATE_PASS' ? today() : undefined} max={form.kind === 'GATE_PASS' ? monthEnd() : today()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="Date" className={inputCls} />
             {form.kind === 'REGULARIZATION' && (
               <div className="grid grid-cols-2 gap-2">
                 <input type="time" required value={form.checkInTime} onChange={(e) => setForm({ ...form, checkInTime: e.target.value })} aria-label="Check-in" className={inputCls} />
@@ -180,6 +229,15 @@ export const AttendanceWorkflow: React.FC = () => {
             )}
             {form.kind === 'OVERTIME' && (
               <input type="number" step="0.25" min="0.25" required placeholder="Overtime hours" value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} aria-label="Hours" className={inputCls} />
+            )}
+            {form.kind === 'GATE_PASS' && (
+              <>
+                <select required value={form.hours} onChange={(e) => setForm({ ...form, hours: e.target.value })} aria-label="Hours early" className={inputCls}>
+                  {!passOptions.length && <option value="">No gate pass hours left this month</option>}
+                  {passOptions.map((h) => <option key={h} value={String(h)}>Leave {hoursText(h * 60)} early</option>)}
+                </select>
+                <p className="text-slate-500">{hoursText(Math.max(0, passLeft))} left this month. Your manager gets a notification and an email.</p>
+              </>
             )}
             {form.kind === 'COMP_OFF' && <p className="text-slate-500">For work on a weekly off or holiday. Approved comp-off is credited to your leave and expires after a set number of days.</p>}
             <textarea required rows={2} placeholder="Reason" value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} aria-label="Reason" className={inputCls} />
@@ -254,7 +312,7 @@ const MonthSummary: React.FC<{ canFinalise: boolean; flash: (t: string, ok?: boo
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left">
           <thead className="bg-slate-50 text-[10px] uppercase font-bold text-slate-500">
-            <tr>{['Employee', 'Working', 'Present', 'Leave', 'Absent', 'Half days', 'Late', 'Late deduction', 'LOP days', 'OT hours'].map((h) => <th key={h} className="py-2 px-3">{h}</th>)}</tr>
+            <tr>{['Employee', 'Working', 'Present', 'Leave', 'Absent', 'Half days', 'Late marks', 'Late half days', 'LOP days', 'OT hours'].map((h) => <th key={h} className="py-2 px-3">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {data?.rows.map((r) => (
@@ -272,19 +330,62 @@ const MonthSummary: React.FC<{ canFinalise: boolean; flash: (t: string, ok?: boo
   );
 };
 
+/** Late marks, gate pass, overtime and half-day rules. Also shown in System Settings. */
+export const AttendancePolicy: React.FC<{ canEdit: boolean; flash: (t: string, ok?: boolean) => void }> = ({ canEdit, flash }) => {
+  const [settings, setSettings] = useState<any>(null);
+  useEffect(() => {
+    request<{ settings: any }>('/attendance/settings').then((r) => setSettings(r.settings)).catch((err: any) => flash(err.message, false));
+  }, []);
+  if (!settings) return null;
+  const save = async () => {
+    try {
+      const res = await request<{ settings: any }>('/attendance/settings', { method: 'PUT', body: JSON.stringify(settings) });
+      setSettings(res.settings);
+      flash('Policy saved.');
+    } catch (err: any) {
+      flash(err.message, false);
+    }
+  };
+  const fields: [string, string, number][] = [
+    ['lateMarksAllowed', 'Late marks allowed a month (each later one counts as a half day)', 1],
+    ['gatePassHours', 'Gate pass hours a month (0 switches it off)', 0.5],
+    ['otMultiplier', 'Overtime rate (× hourly)', 0.1],
+    ['compOffExpiryDays', 'Comp-off expires after (days)', 1],
+    ['halfDayMinHours', 'Half day below (hours)', 0.5],
+    ['fullDayMinHours', 'Full day from (hours)', 0.5],
+  ];
+  return (
+    <section className="border border-slate-200 rounded-xl p-4 space-y-2 bg-white text-xs">
+      <h4 className="font-bold text-slate-900">Attendance policy</h4>
+      {fields.map(([k, label, step]) => (
+        <label key={k} className="flex items-center justify-between gap-2">
+          <span>{label}</span>
+          <input type="number" min={0} step={step} disabled={!canEdit} value={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })} className="w-20 rounded border border-slate-300 px-2 py-1" />
+        </label>
+      ))}
+      <label className="flex items-center justify-between gap-2">
+        <span>Punch outside geo-fence</span>
+        <select disabled={!canEdit} value={settings.outsideGeofence} onChange={(e) => setSettings({ ...settings, outsideGeofence: e.target.value })} className="rounded border border-slate-300 px-2 py-1">
+          <option value="FLAG">Accept and flag</option>
+          <option value="BLOCK">Block</option>
+        </select>
+      </label>
+      {canEdit && <button onClick={save} className={btn('bg-primary text-white')}>Save policy</button>}
+    </section>
+  );
+};
+
 const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void }> = ({ role, flash }) => {
   const canEdit = canWriteMaster(role) || role === 'ADMIN_2';
   const isDeviceAdmin = DEVICE_ADMIN.includes(role);
   const [locks, setLocks] = useState<any[]>([]);
   const [devices, setDevices] = useState<any[]>([]);
-  const [settings, setSettings] = useState<any>(null);
   const [lockMonth, setLockMonth] = useState(thisMonth());
   const [uploadResult, setUploadResult] = useState<any>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const load = () => {
     request<{ locks: any[] }>('/attendance/locks').then((r) => setLocks(r.locks)).catch(() => {});
     request<{ devices: any[] }>('/attendance/devices').then((r) => setDevices(r.devices)).catch(() => {});
-    request<{ settings: any }>('/attendance/settings').then((r) => setSettings(r.settings)).catch(() => {});
   };
   useEffect(load, []);
   const call = async (path: string, body: unknown, ok: string) => {
@@ -374,34 +475,7 @@ const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void
         {newKey && <p className="p-2 rounded bg-amber-50 border border-amber-200">Device key (shown once, configure it on the device): <code className="select-all">{newKey}</code></p>}
       </section>
 
-      {settings && (
-        <section className="border border-slate-200 rounded-xl p-4 space-y-2">
-          <h4 className="font-bold text-slate-900">Policy</h4>
-          {[
-            ['lateMarksPerHalfDay', 'Late marks per half-day deduction'],
-            ['otMultiplier', 'Overtime rate (× hourly)'],
-            ['compOffExpiryDays', 'Comp-off expires after (days)'],
-            ['halfDayMinHours', 'Half day below (hours)'],
-          ].map(([k, label]) => (
-            <label key={k} className="flex items-center justify-between gap-2">
-              <span>{label}</span>
-              <input type="number" disabled={!canEdit} value={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: Number(e.target.value) })} className="w-20 rounded border border-slate-300 px-2 py-1" />
-            </label>
-          ))}
-          <label className="flex items-center justify-between gap-2">
-            <span>Punch outside geo-fence</span>
-            <select disabled={!canEdit} value={settings.outsideGeofence} onChange={(e) => setSettings({ ...settings, outsideGeofence: e.target.value })} className="rounded border border-slate-300 px-2 py-1">
-              <option value="FLAG">Accept and flag</option>
-              <option value="BLOCK">Block</option>
-            </select>
-          </label>
-          {canEdit && (
-            <button onClick={async () => { try { await request('/attendance/settings', { method: 'PUT', body: JSON.stringify(settings) }); flash('Policy saved.'); } catch (err: any) { flash(err.message, false); } }} className={btn('bg-primary text-white')}>
-              Save policy
-            </button>
-          )}
-        </section>
-      )}
+      <AttendancePolicy canEdit={canEdit} flash={flash} />
     </div>
   );
 };

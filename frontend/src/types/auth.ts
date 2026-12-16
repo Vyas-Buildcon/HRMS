@@ -21,8 +21,8 @@ export interface EmployeeProfile {
   gender: string;
   dob: string;
   bloodGroup: string;
-  personalEmail: string;
-  workEmail: string;
+  personalEmail?: string;
+  workEmail?: string;
   phone: string;
   department: string;
   subdepartment?: string;
@@ -50,6 +50,10 @@ export interface User {
   orgSetupStep: number;
   orgLogoUrl?: string;
   permissions: string[];
+  /** Chosen as director in System Settings > Workflows: approves leave and recruitment budgets. */
+  isDirector?: boolean;
+  /** Super Admin, or an Admin with the same control over security, integrations, roles and backup. */
+  fullAccess?: boolean;
   employee?: EmployeeProfile;
 }
 

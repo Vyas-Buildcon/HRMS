@@ -4,7 +4,7 @@ Recruitment: requisitions -> budget approval -> published jobs -> candidates -> 
 
 Who does what
 - Raise a requisition: MANAGER and recruiters. Managers raise for their own team.
-- Approve the requisition budget: FINANCE (and SUPER_ADMIN / ADMIN).
+- Approve the requisition budget: the director chosen in Admin > Workflows, or FINANCE / ADMIN / SUPER_ADMIN.
 - Publish jobs, add / shortlist / interview / offer / reject candidates: recruiters
   (recruitment READ_WRITE roles: SUPER_ADMIN, ADMIN_1, ADMIN_2, HR, plus legacy ADMIN).
 - Offers above the job's salary band: need FINANCE / SUPER_ADMIN / ADMIN approval.
@@ -30,6 +30,7 @@ from app.routes.common import RESUMES, audit, issue_invite, read_body, read_fiel
 from app.services.mailer import build_interview_email, build_offer_email, build_rejection_email, send_mail, sender_address
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
+from app.utils.workflow import contact_email, director_id, is_director
 from app.utils.jsutil import date_ms, is_finite_number, js_str, now_iso, now_ms, num, rand_int, s, to_number, today_str, truthy
 
 router = APIRouter()
@@ -43,7 +44,7 @@ CONFIDENTIAL = "[Confidential - Visible only to HR and Admin]"
 RETENTION_DAYS = 180  # rejected candidates are archived and kept this long (data retention policy)
 IST = timezone(timedelta(hours=5, minutes=30))  # interview times are entered in India time
 
-APPROVER_ROLES = ("ADMIN", "SUPER_ADMIN", "FINANCE")  # requisition budgets and above-band offers
+APPROVER_ROLES = ("ADMIN", "SUPER_ADMIN", "FINANCE")  # requisition budgets (with the director) and above-band offers
 INTERVIEW_STAGES = ("SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW")
 CANDIDATE_STAGES = ("APPLIED", "SCREENING", "SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW", "OFFERED", "HIRED", "REJECTED")
 PUBLISH_CHANNELS = ("CAREERS_PAGE", "LINKEDIN", "NAUKRI", "INDEED", "INTERNAL")
@@ -133,8 +134,12 @@ def _normalize_requisition(r: dict) -> dict:
     return out
 
 
+def _approves_budgets(user: dict) -> bool:
+    return user.get("role") in APPROVER_ROLES or is_director(user)
+
+
 def _requisition_visible(user: dict, r: dict) -> bool:
-    if _is_recruiter(user) or user.get("role") in APPROVER_ROLES or user.get("role") == "AUDITORS":
+    if _is_recruiter(user) or _approves_budgets(user) or user.get("role") == "AUDITORS":
         return True
     me = _my_emp_id(user)
     return r.get("requestedByUserId") == user["_id"] or (me and me in (r.get("requestedById"), r.get("hiringManagerId")))
@@ -156,8 +161,8 @@ def _history(r: dict, action: str, user: dict, comment: Optional[str] = None) ->
 @router.get("/recruitment/requisitions")
 @router.get("/recruitment/requirements")
 async def list_requisitions(user: dict = Depends(require_auth)):
-    if not (_is_recruiter(user) or user.get("role") in APPROVER_ROLES + ("MANAGER", "AUDITORS")):
-        raise ApiError(403, "Access denied: job requisitions are only available to managers, HR and finance.")
+    if not (_is_recruiter(user) or _approves_budgets(user) or user.get("role") in ("MANAGER", "AUDITORS")):
+        raise ApiError(403, "Access denied: job requisitions are only available to managers, HR, finance and the director.")
     items = [_normalize_requisition(r) for r in modules_store.requirements.values() if _requisition_visible(user, r)]
     items.sort(key=lambda r: date_ms(r.get("createdAt")), reverse=True)
     return {"requisitions": items, "requirements": items}
@@ -231,20 +236,28 @@ async def create_requisition(request: Request, user: dict = Depends(require_auth
     _history(r, "SUBMITTED", user)
     modules_store.requirements[req_id] = r
 
-    sent = _notify_roles(("FINANCE",), "Job requisition awaiting budget approval",
-                         f"{r['requestedByName']} requested {r['positions']} x {title} ({department}), budget {r['budgetRange']}.",
-                         exclude_user_id=user["_id"])
+    title_text = "Job requisition awaiting budget approval"
+    ask = f"{r['requestedByName']} requested {r['positions']} x {title} ({department}), budget {r['budgetRange']}."
+    sent = _notify_roles(("FINANCE",), title_text, ask, exclude_user_id=user["_id"])
+    director = db_store.employees.get(director_id() or "") or {}
+    login = db_store.users.get(director.get("userId") or "") or {}
+    asks_director = bool(login) and login.get("isActive", True) and director["_id"] not in (r.get("requestedById"), r.get("hiringManagerId"))
+    if asks_director and login.get("role") != "FINANCE":  # Finance logins were told above
+        _notify_user(login["_id"], title_text, ask)
+        sent += 1
     audit(user, "REQUISITION_SUBMITTED", "RECRUITMENT", "Requisition", req_id, {
         "title": title, "department": department, "positions": r["positions"], "budget": r["budgetRange"], "approversNotified": sent,
     })
     return JSONResponse({"success": True, "requisition": _normalize_requisition(r), "requirement": r,
-                         "message": f"Requisition submitted and sent to Finance for budget approval ({sent} approver(s) notified)."},
+                         "message": f"Requisition submitted and sent to {'the director and ' if asks_director else ''}Finance for budget approval ({sent} approver(s) notified)."},
                         status_code=201)
 
 
 @router.put("/recruitment/requisitions/{req_id}/review")
 @router.put("/recruitment/requirements/{req_id}/review")
-async def review_requisition(req_id: str, request: Request, user: dict = Depends(require_role(*APPROVER_ROLES))):
+async def review_requisition(req_id: str, request: Request, user: dict = Depends(require_auth)):
+    if not _approves_budgets(user):
+        raise ApiError(403, "Only the director, Finance or an admin can approve requisition budgets.")
     body = await read_body(request)
     decision = s(body.get("decision") or "")
     comment = _opt_trim(body.get("comment") or body.get("note"))
@@ -424,6 +437,7 @@ def _present_candidate(user: dict, cand: dict) -> dict:
     c["hasResume"] = bool(cand.get("resumeStoredFileName"))
     if _is_recruiter(user):
         return c
+    c.pop("address", None)
 
     # Comments and private notes stay with HR; others see the justification and rating only.
     def redact(fb: dict) -> dict:
@@ -683,7 +697,7 @@ async def schedule_interview(cand_id: str, request: Request, user: dict = Depend
         if not emp:
             raise ApiError(400, "A selected panel member was not found.")
         if emp["_id"] not in [p["employeeId"] for p in panel]:
-            panel.append({"employeeId": emp["_id"], "name": _emp_label(emp), "email": emp.get("workEmail"), "userId": emp.get("userId")})
+            panel.append({"employeeId": emp["_id"], "name": _emp_label(emp), "email": contact_email(emp), "userId": emp.get("userId")})
 
     if not _DATE_RE.match(date_s):
         raise ApiError(400, "Interview date is required.")
@@ -878,9 +892,18 @@ def _band(job: Optional[dict]) -> tuple:
     return lo, hi
 
 
+def _company_address() -> str:
+    """The organization's address from company setup, on one line."""
+    a = (next(iter(db_store.organizations.values()), None) or {}).get("address") or {}
+    state = " ".join(js_str(a[k]).strip() for k in ("state", "zipCode") if truthy(a.get(k)))
+    return ", ".join(p for p in (*(js_str(a[k]).strip() for k in ("street", "city") if truthy(a.get(k))), state,
+                                 js_str(a.get("country") or "").strip()) if p)
+
+
 async def _send_offer_mail(cand: dict, offer: dict, job: Optional[dict], sender_name: str) -> dict:
     mail = build_offer_email({
-        "candidateName": cand.get("fullName"), "jobTitle": offer["designation"], "department": (job or {}).get("department") or "General",
+        "candidateName": cand.get("fullName"), "candidateAddress": offer.get("candidateAddress"), "companyAddress": _company_address(),
+        "jobTitle": offer["designation"], "department": (job or {}).get("department") or "General",
         "annualCtc": offer["annualCtc"], "joiningDate": offer["joiningDate"], "validTill": offer["validTill"],
         "location": offer["location"], "reportingTo": offer.get("reportingTo"), "notes": offer.get("notes"), "hrName": sender_name,
     })
@@ -919,6 +942,9 @@ async def extend_offer(cand_id: str, request: Request, user: dict = Depends(requ
         raise ApiError(400, "Offer must expire before the date of joining.")
     if not designation:
         raise ApiError(400, "Designation is required.")
+    address = js_str((b["candidateAddress"] if "candidateAddress" in b else cand.get("address")) or "").strip()
+    if len(address) > 500:
+        raise ApiError(400, "The candidate's address can have at most 500 characters.")
 
     offers = cand.setdefault("offers", [])
     if not offers and cand.get("offer"):  # an older single offer becomes version 1 of the history
@@ -932,12 +958,13 @@ async def extend_offer(cand_id: str, request: Request, user: dict = Depends(requ
     above_band = hi is not None and annual_ctc > hi
     hr_name = _name(user)
     offer = {k: v for k, v in {
-        "version": len(offers) + 1, "annualCtc": annual_ctc, "designation": designation, "joiningDate": joining_date,
+        "version": len(offers) + 1, "annualCtc": annual_ctc, "designation": designation, "candidateAddress": address or None, "joiningDate": joining_date,
         "validTill": valid_till, "location": location, "reportingTo": _opt_trim(b.get("reportingTo")) or (job or {}).get("hiringManagerName"),
         "notes": _opt_trim(b.get("notes")), "salaryBandMin": lo, "salaryBandMax": hi, "aboveBand": above_band,
         "revisionReason": revision_reason, "createdAt": now_iso(), "extendedBy": hr_name, "extendedByUserId": user["_id"],
         "status": "PENDING_APPROVAL" if above_band else "SENT",
     }.items() if v is not None}
+    cand["address"] = address
     if active:
         active["status"] = "SUPERSEDED"
         active["supersededAt"] = now_iso()
@@ -1047,8 +1074,6 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
         "annualSalary": offer.get("annualCtc"),
         "reportingManagerId": b.get("reportingManagerId") or job.get("hiringManagerId"),
         "location": b.get("location") or (offer.get("location") if (offer.get("location") or "").lower() in locs else None),
-        "panNumber": b.get("panNumber"),
-        "aadhaarNumber": b.get("aadhaarNumber"),
         "grade": b.get("grade"),
     }
     payload = {k: v for k, v in payload.items() if v not in (None, "")}

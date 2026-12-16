@@ -19,6 +19,8 @@ from app.utils.jsutil import clean_num, date_ms, js_round, local_hhmm, now_iso, 
 from app.utils.overtime import compute_shift_credit, gross_minutes_between
 
 INVITE_TTL_HOURS = 48
+# Was the first Super Admin; now an Admin login that keeps full access (see apply_role_corrections)
+DEMOTED_SUPER_ADMIN = "aitools@rajeshvyasgroup.com"
 
 _WINDOW_RE = re.compile(r"(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})")
 
@@ -55,8 +57,10 @@ def _bootstrap_accounts() -> dict:
     for prefix, role, first, last, dept, desig, code in specs:
         email = (os.environ.get(f"{prefix}_EMAIL") or "").strip().lower()
         password = os.environ.get(f"{prefix}_PASSWORD") or ""
+        if email == DEMOTED_SUPER_ADMIN:
+            role, last, desig = "ADMIN", "User", "Administrator"
         if email and password:
-            out[email] = {"key": prefix.lower(), "role": role, "pass": password, "firstName": first, "lastName": last,
+            out[email] = {"key": prefix.lower(), "role": role, "fullAccess": email == DEMOTED_SUPER_ADMIN, "pass": password, "firstName": first, "lastName": last,
                           "dept": dept, "desig": desig, "empCode": code}
     return out
 
@@ -111,7 +115,11 @@ class DbStore:
 
     def _provision_bootstrap_user(self, email: str, cfg: dict) -> dict:
         org_id = self._default_org_id()
-        user_id, emp_id = f"usr_{cfg['key']}", f"emp_{cfg['key']}"
+        user_id, emp_id, emp_code = f"usr_{cfg['key']}", f"emp_{cfg['key']}", cfg["empCode"]
+        if user_id in self.users or emp_id in self.employees:
+            # The configured e-mail was changed: add a new login, never replace the earlier person's
+            suffix = now_ms()
+            user_id, emp_id, emp_code = f"{user_id}_{suffix}", f"{emp_id}_{suffix}", f"{emp_code}-{suffix % 10000}"
         now = now_iso()
         user = {
             "_id": user_id,
@@ -120,6 +128,7 @@ class DbStore:
             "firstName": cfg["firstName"],
             "lastName": cfg["lastName"],
             "role": cfg["role"],
+            **({"fullAccess": True} if cfg["fullAccess"] else {}),
             "organizationId": org_id,
             "employeeId": emp_id,
             "onboardingCompleted": True,
@@ -136,7 +145,7 @@ class DbStore:
                 "_id": emp_id,
                 "userId": user_id,
                 "organizationId": org_id,
-                "employeeCode": cfg["empCode"],
+                "employeeCode": emp_code,
                 "firstName": cfg["firstName"],
                 "lastName": cfg["lastName"],
                 "workEmail": email,
@@ -147,6 +156,34 @@ class DbStore:
                 "status": "ACTIVE",
             }
         return user
+
+    def apply_role_corrections(self, done: dict) -> None:
+        """One-time data changes, recorded in `done` (a systemSettings document) so that a role given
+        later by an administrator is kept."""
+        if not done.get("adminFullAccess"):
+            done["adminFullAccess"] = now_iso()
+            for user in self.users.values():
+                if (user.get("email") or "").strip().lower() == DEMOTED_SUPER_ADMIN:
+                    user["fullAccess"] = True  # only counts while the role is ADMIN (has_full_access)
+                    self.log_audit({
+                        "userId": "system", "userEmail": "system", "role": "SYSTEM", "action": "FULL_ACCESS_GRANTED", "module": "ADMIN",
+                        "entity": "User", "entityId": user["_id"], "details": {},
+                    })
+        if done.get("superAdminToAdmin"):
+            return
+        done["superAdminToAdmin"] = now_iso()
+        for user in self.users.values():
+            if (user.get("email") or "").strip().lower() != DEMOTED_SUPER_ADMIN or user.get("role") != "SUPER_ADMIN":
+                continue
+            user["role"] = "ADMIN"
+            emp = self.employees.get(user.get("employeeId") or "")
+            if emp and emp.get("designation") == "Super Administrator":
+                emp["designation"] = "Administrator"
+            self.log_audit({
+                "userId": "system", "userEmail": "system", "role": "SYSTEM", "action": "ROLE_CHANGED", "module": "ADMIN",
+                "entity": "User", "entityId": user["_id"],
+                "details": {"changes": [{"field": "role", "oldValue": "SUPER_ADMIN", "newValue": "ADMIN"}]},
+            })
 
     def find_user_by_id(self, user_id: Optional[str]) -> Optional[dict]:
         return self.users.get(user_id) if user_id else None

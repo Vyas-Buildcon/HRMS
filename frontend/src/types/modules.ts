@@ -34,40 +34,6 @@ export interface LeaveRequest {
 }
 
 // -------------------------------------------------------------
-// EXPENSE CLAIMS TYPES
-// -------------------------------------------------------------
-export type ExpenseCategory =
-  | 'TRAVEL'
-  | 'MEALS'
-  | 'INTERNET'
-  | 'OFFICE_SUPPLIES'
-  | 'LEARNING'
-  | 'CLIENT_ENTERTAINMENT'
-  | 'OTHER';
-
-export interface ExpenseClaim {
-  _id: string;
-  employeeId: string;
-  employeeName: string;
-  employeeCode: string;
-  department: string;
-  title: string;
-  category: ExpenseCategory;
-  amount: number;
-  currency: string;
-  expenseDate: string;
-  description: string;
-  receiptName?: string;
-  status: 'SUBMITTED' | 'MANAGER_APPROVED' | 'HR_APPROVED' | 'REJECTED' | 'REIMBURSED';
-  submittedAt: string;
-  reviewedBy?: string;
-  reviewedAt?: string;
-  rejectionReason?: string;
-  reimbursedAt?: string;
-  paymentReference?: string;
-}
-
-// -------------------------------------------------------------
 // PAYROLL TYPES
 // -------------------------------------------------------------
 export interface Payslip {
@@ -359,6 +325,7 @@ export interface OfferVersion {
   joiningDate: string;
   validTill: string;
   location: string;
+  candidateAddress?: string;
   reportingTo?: string;
   notes?: string;
   status?: OfferStatus;
@@ -396,6 +363,7 @@ export interface JobCandidate {
   fullName: string;
   email: string;
   phone: string;
+  address?: string;
   stage: 'APPLIED' | 'SCREENING' | 'SHORTLISTED' | 'TECHNICAL_INTERVIEW' | 'HR_INTERVIEW' | 'OFFERED' | 'HIRED' | 'REJECTED';
   experienceYears: number;
   currentCompany?: string;

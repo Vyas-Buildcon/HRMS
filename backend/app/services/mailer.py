@@ -20,7 +20,7 @@ from typing import Optional
 
 import httpx
 
-from app.utils.jsutil import format_en_in, ist_medium_short, js_str, now_iso, now_ms, rand_int
+from app.utils.jsutil import format_en_in, ist_medium_short, js_str, letter_date, now_iso, now_ms, rand_int
 from app.utils.salary_structure import compute_salary_structure
 
 outbox: list = []
@@ -269,6 +269,30 @@ def _shell(title: str, body: str) -> str:
 </table></td></tr></table></body></html>"""
 
 
+async def send_notice_mail(recipients: list, subject: str, intro: str, rows: list,
+                           closing: str = "Open the HRMS to take action.") -> list:
+    """Send one email per recipient ({name, email}); returns [{email, delivered}]."""
+    table = "".join(
+        f'<tr><td style="padding:6px 10px;border:1px solid #e2e8f0;background:#f8fafc;width:170px">{esc(k)}</td>'
+        f'<td style="padding:6px 10px;border:1px solid #e2e8f0">{esc(v)}</td></tr>'
+        for k, v in rows if v not in (None, "")
+    )
+    text_rows = "\n".join(f"{k}: {v}" for k, v in rows if v not in (None, ""))
+    results, seen = [], set()
+    for r in recipients:
+        email = (r.get("email") or "").strip()
+        if not email or email.lower() in seen:
+            continue
+        seen.add(email.lower())
+        html = _shell(subject, f"<p>Hi {esc(r.get('name') or 'there')},</p><p>{esc(intro)}</p>"
+                               f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">{table}</table>'
+                               f"<p>{esc(closing)}</p>")
+        result = await send_mail({"to": email, "subject": subject, "html": html,
+                                  "text": f"Hi {r.get('name') or 'there'},\n\n{intro}\n\n{text_rows}\n\n{closing}"})
+        results.append({"email": email, "delivered": bool(result.get("delivered")), "simulated": bool(result.get("simulated"))})
+    return results
+
+
 MODE_LABEL = {"IN_PERSON": "In person", "VIDEO": "Video call", "PHONE": "Phone call"}
 
 _KV_ROW = '<tr><td style="padding:6px 12px;background:#f8fafc;border:1px solid #e2e8f0;font-weight:bold;{width}">{k}</td><td style="padding:6px 12px;border:1px solid #e2e8f0">{v}</td></tr>'
@@ -343,10 +367,15 @@ def build_offer_email(d: dict) -> dict:
 
     reporting_to = d.get("reportingTo")
     notes = d.get("notes")
+    to_lines = [js_str(d.get("candidateName")), *(ln.strip() for ln in js_str(d.get("candidateAddress") or "").splitlines() if ln.strip())]
+    company_address = js_str(d.get("companyAddress") or "")
+    letter_head = (f"<p>{f'<b>{esc(company)}</b><br/>{esc(company_address)}<br/><br/>' if company_address else ''}"
+                   f"Date: {esc(letter_date())}</p><p>To,<br/>{'<br/>'.join(esc(ln) for ln in to_lines)}</p>")
     reporting_row = _KV_ROW.format(width="", k="Reporting to", v=esc(reporting_to)) if reporting_to else ""
     html = _shell(
         "Offer of employment",
-        f"""<p>Dear {esc(d.get('candidateName'))},</p>
+        f"""{letter_head}
+<p>Dear {esc(d.get('candidateName'))},</p>
 <p>We are delighted to offer you the position of <b>{esc(d.get('jobTitle'))}</b> in the <b>{esc(d.get('department'))}</b> department at {esc(company)}.</p>
 <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">
 {_KV_ROW.format(width="width:170px", k="Annual CTC", v=inr(d.get('annualCtc')))}
@@ -361,9 +390,12 @@ def build_offer_email(d: dict) -> dict:
 <p>We look forward to welcoming you to the team.</p>
 <p>Warm regards,<br/>{esc(d.get('hrName'))}<br/>HR Team, {esc(company)}</p>""",
     )
+    head_text = (f"{company}\n{company_address}\n\n" if company_address else "") + f"Date: {letter_date()}\n\nTo,\n" + "\n".join(to_lines)
     reporting_text = f"Reporting to: {reporting_to}\n" if reporting_to else ""
     notes_text = f"\nAdditional terms: {notes}\n" if notes else ""
-    text = f"""Dear {js_str(d.get('candidateName'))},
+    text = f"""{head_text}
+
+Dear {js_str(d.get('candidateName'))},
 
 We are delighted to offer you the position of {js_str(d.get('jobTitle'))} ({js_str(d.get('department'))}) at {company}.
 

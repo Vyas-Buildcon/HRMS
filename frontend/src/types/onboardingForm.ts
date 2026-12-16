@@ -1,4 +1,4 @@
-// Types + empty defaults for the 8-section employee onboarding form.
+// Types + empty defaults for the 9-section employee onboarding form.
 
 export interface AddressForm {
   line: string;
@@ -18,6 +18,7 @@ export interface CoreProfile {
   lastName: string;
   dob: string;
   gender: string;
+  maritalStatus: string;
   // Part B: Contact information
   phone: string;
   alternatePhone: string; // optional
@@ -95,13 +96,42 @@ export interface InsuranceNomineeDetails {
   nominee: NomineeDetails;
 }
 
-// Section 8: Documents
+// Section 8: Work Experience and Education
+export interface WorkExperience {
+  id: string;
+  company: string;
+  designation: string;
+  fromDate: string;
+  toDate: string;
+  reasonForLeaving: string; // optional
+}
+
+export interface EducationRecord {
+  id: string;
+  level: string;
+  course: string; // optional for Class 10
+  institution: string;
+  yearOfPassing: string;
+  score: string; // optional, percentage or CGPA
+}
+
+export interface ExperienceEducationDetails {
+  hasExperience: YesNo;
+  workExperience: WorkExperience[];
+  education: EducationRecord[];
+}
+
+// Section 9: Documents
 export type DocKey =
   | 'aadhaarCard'
   | 'panCard'
+  | 'addressProof'
   | 'cancelledCheque'
   | 'experienceLetter'
-  | 'education';
+  | 'class10'
+  | 'class12'
+  | 'bachelors'
+  | 'masters';
 
 export interface UploadedDocMeta {
   fileName: string;
@@ -125,6 +155,7 @@ export const emptyCore: CoreProfile = {
   lastName: '',
   dob: '',
   gender: '',
+  maritalStatus: '',
   phone: '',
   alternatePhone: '',
   personalEmail: '',
@@ -166,10 +197,36 @@ export const emptyInsurance: InsuranceNomineeDetails = {
   nominee: { fullName: '', relationship: '', dob: '' },
 };
 
+export const emptyWorkExperience: Omit<WorkExperience, 'id'> = {
+  company: '',
+  designation: '',
+  fromDate: '',
+  toDate: '',
+  reasonForLeaving: '',
+};
+
+export const emptyEducation: Omit<EducationRecord, 'id'> = {
+  level: '',
+  course: '',
+  institution: '',
+  yearOfPassing: '',
+  score: '',
+};
+
+export const emptyExperienceEducation: ExperienceEducationDetails = {
+  hasExperience: '',
+  workExperience: [],
+  education: [{ id: 'edu_1', ...emptyEducation }],
+};
+
 export const emptyDocs: DocsState = {
   aadhaarCard: [],
   panCard: [],
+  addressProof: [],
   cancelledCheque: [],
   experienceLetter: [],
-  education: [],
+  class10: [],
+  class12: [],
+  bachelors: [],
+  masters: [],
 };

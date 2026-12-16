@@ -6,49 +6,52 @@ import { Employee } from '../../types/employee';
 import {
   Badge, BAD, btn, card, downloadApiFile, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PRIMARY, SECONDARY, Table, Tabs,
 } from '../common/ui';
+import { ConfigurationTab } from './ConfigurationTab';
 
-export type AdminTab = 'users' | 'roles' | 'security' | 'company' | 'workflows' | 'integrations' | 'conflicts' | 'backup';
+export type AdminTab = 'users' | 'roles' | 'configuration' | 'security' | 'company' | 'workflows' | 'integrations' | 'conflicts' | 'backup';
 const USER_ADMINS = ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN'];
 
 export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.ReactNode }> = ({ initial = 'users', companySetup }) => {
   const { user } = useAuth();
   const role = user?.role || '';
-  const isSA = role === 'SUPER_ADMIN';
+  const fullAccess = !!user?.fullAccess;
+  const canEditBusiness = USER_ADMINS.includes(role); // the rest (security, integrations, backup) needs full access
   const tabs = useMemo(() => {
     const t: { id: AdminTab; label: string }[] = [];
     if (USER_ADMINS.includes(role) || role === 'AUDITORS') t.push({ id: 'users', label: 'Users' });
     t.push({ id: 'roles', label: 'Roles & permissions' });
     if (USER_ADMINS.includes(role) || role === 'AUDITORS') {
-      t.push({ id: 'security', label: 'Security' }, { id: 'company', label: 'Company' }, { id: 'workflows', label: 'Workflows' },
+      t.push({ id: 'configuration', label: 'Leave, attendance & categories' }, { id: 'security', label: 'Security' }, { id: 'company', label: 'Company' }, { id: 'workflows', label: 'Workflows' },
         { id: 'integrations', label: 'Integrations' }, { id: 'conflicts', label: 'Role conflicts' });
     }
-    if (isSA) t.push({ id: 'backup', label: 'Backup & restore' });
+    if (fullAccess) t.push({ id: 'backup', label: 'Backup & restore' });
     return t;
-  }, [role, isSA]);
+  }, [role, fullAccess]);
   const [tab, setTab] = useState<AdminTab>(tabs.some((t) => t.id === initial) ? initial : tabs[0].id);
   const [msg, setMsg] = useState<MsgState>(null);
   const [settings, setSettings] = useState<any>(null);
   const loadSettings = () => api.get<any>('/admin/settings').then((r) => setSettings(r.settings)).catch(() => undefined);
-  useEffect(() => { if (tabs.some((t) => ['security', 'company', 'workflows', 'integrations'].includes(t.id))) loadSettings(); }, [tabs]);
+  useEffect(() => { if (tabs.some((t) => ['configuration', 'security', 'company', 'workflows', 'integrations'].includes(t.id))) loadSettings(); }, [tabs]);
   const saveSection = async (section: string, body: any) => {
     try { const r = await api.put<any>(`/admin/settings/${section}`, body); setSettings(r.settings); setMsg(okMsg('Saved and logged in the audit trail.')); } catch (e) { setMsg(errMsg(e)); }
   };
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
-      {!isSA && tab !== 'users' && tab !== 'roles' && <p className="text-xs text-slate-500">Only the Super Admin can change system settings; you have a read-only view.</p>}
+      {!fullAccess && ['security', 'integrations'].includes(tab) && <p className="text-xs text-slate-500">Only a Super Admin or an Admin with full access can change these settings; you have a read-only view.</p>}
       <Msg msg={msg} />
-      {tab === 'users' && <Users setMsg={setMsg} canEdit={USER_ADMINS.includes(role)} isSA={isSA} />}
+      {tab === 'users' && <Users setMsg={setMsg} canEdit={USER_ADMINS.includes(role)} fullAccess={fullAccess} />}
       {tab === 'roles' && <Roles setMsg={setMsg} />}
-      {tab === 'security' && settings && <Security s={settings} canEdit={isSA} save={saveSection} />}
+      {tab === 'configuration' && settings && <ConfigurationTab categories={settings.categories} canEdit={canEditBusiness} save={(b) => saveSection('categories', b)} setMsg={setMsg} />}
+      {tab === 'security' && settings && <Security s={settings} canEdit={fullAccess} save={saveSection} />}
       {tab === 'company' && settings && (
         <div className="space-y-4">
-          <Company s={settings.company} canEdit={isSA} save={(b) => saveSection('company', b)} />
+          <Company s={settings.company} canEdit={canEditBusiness} save={(b) => saveSection('company', b)} />
           {companySetup}
         </div>
       )}
-      {tab === 'workflows' && settings && <Workflows s={settings.workflows} canEdit={isSA} save={(b) => saveSection('workflows', b)} />}
-      {tab === 'integrations' && settings && <Integrations s={settings.integrations} canEdit={isSA} save={(b) => saveSection('integrations', b)} setMsg={setMsg} />}
+      {tab === 'workflows' && settings && <Workflows s={settings.workflows} canEdit={canEditBusiness} save={(b) => saveSection('workflows', b)} />}
+      {tab === 'integrations' && settings && <Integrations s={settings.integrations} canEdit={fullAccess} save={(b) => saveSection('integrations', b)} setMsg={setMsg} />}
       {tab === 'conflicts' && <Conflicts setMsg={setMsg} />}
       {tab === 'backup' && <Backup setMsg={setMsg} />}
     </div>
@@ -57,7 +60,7 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
 
 type SetMsg = { setMsg: (m: MsgState) => void };
 
-const Users: React.FC<SetMsg & { canEdit: boolean; isSA: boolean }> = ({ setMsg, canEdit, isSA }) => {
+const Users: React.FC<SetMsg & { canEdit: boolean; fullAccess: boolean }> = ({ setMsg, canEdit, fullAccess }) => {
   const { user } = useAuth();
   const [data, setData] = useState<{ users: any[]; roles: string[] }>({ users: [], roles: [] });
   const [emps, setEmps] = useState<Employee[]>([]);
@@ -84,7 +87,7 @@ const Users: React.FC<SetMsg & { canEdit: boolean; isSA: boolean }> = ({ setMsg,
             <select className={inputCls + ' w-32'} value="" aria-label={`Change role of ${u.email}`} onChange={(e) => e.target.value && act(() => api.put(`/admin/users/${u._id}/role`, { role: e.target.value }), 'Role changed.')}>
               <option value="">Role…</option>{data.roles.filter((r) => r !== u.role).map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
-            {isSA && u.pendingRole && <button className={btn(GOOD)} onClick={() => act(() => api.post(`/admin/users/${u._id}/role/approve`, { decision: 'APPROVED' }), 'Role change approved.')}>Approve role</button>}
+            {fullAccess && u.pendingRole && <button className={btn(GOOD)} onClick={() => act(() => api.post(`/admin/users/${u._id}/role/approve`, { decision: 'APPROVED' }), 'Role change approved.')}>Approve role</button>}
             {u.lockedUntil && <button className={btn(SECONDARY)} onClick={() => act(() => api.post(`/admin/users/${u._id}/unlock`), 'Unlocked.')}>Unlock</button>}
             <button className={btn(SECONDARY)} onClick={() => act(() => api.put(`/admin/users/${u._id}/mfa`, { enabled: !u.mfaEnabled }), `MFA ${u.mfaEnabled ? 'disabled' : 'enabled'}.`)}>{u.mfaEnabled ? 'MFA off' : 'MFA on'}</button>
             <button className={btn(u.isActive ? BAD : GOOD)} onClick={() => act(() => api.put(`/admin/users/${u._id}/status`, { isActive: !u.isActive }), u.isActive ? 'Deactivated.' : 'Activated.')}>{u.isActive ? 'Deactivate' : 'Activate'}</button>
@@ -93,11 +96,11 @@ const Users: React.FC<SetMsg & { canEdit: boolean; isSA: boolean }> = ({ setMsg,
       ]} />
       {f && (
         <Modal title="Create a login" onClose={() => setF(null)}>
-          <p className="text-xs text-slate-500">Every login belongs to one employee and uses their own work email; generic logins (admin@, hr1@) are not allowed.</p>
-          <label className="text-xs block">Employee<select className={inputCls} value={f.employeeId} onChange={(e) => { const emp = emps.find((x) => x._id === e.target.value); setF({ ...f, employeeId: e.target.value, email: emp?.workEmail || '' }); }}>
+          <p className="text-xs text-slate-500">Every login belongs to one employee and uses their own email; generic logins (admin@, hr1@) are not allowed.</p>
+          <label className="text-xs block">Employee<select className={inputCls} value={f.employeeId} onChange={(e) => { const emp = emps.find((x) => x._id === e.target.value); setF({ ...f, employeeId: e.target.value, email: emp?.workEmail || emp?.personalEmail || '' }); }}>
             <option value="">Choose…</option>{emps.filter((e) => !linked.has(e._id)).map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode})</option>)}
           </select></label>
-          <label className="text-xs block">Work email<input className={inputCls} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
+          <label className="text-xs block">Login email<input className={inputCls} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
           <label className="text-xs block">Role<select className={inputCls} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{data.roles.map((r) => <option key={r}>{r}</option>)}</select></label>
           <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={() => act(async () => { await api.post('/admin/users', f); setF(null); }, 'Login created; a set-password invite was sent.')}>Create</button></div>
         </Modal>
@@ -227,17 +230,22 @@ const Company: React.FC<{ s: any; canEdit: boolean; save: (b: any) => void }> = 
 };
 
 const Workflows: React.FC<{ s: any; canEdit: boolean; save: (b: any) => void }> = ({ s, canEdit, save }) => {
-  const [w, setW] = useState(s);
+  const [directorId, setDirectorId] = useState<string>(s.leave.directorId || '');
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  useEffect(() => { employeeService.getEmployees().then((r) => setEmployees(r.employees)).catch(() => undefined); }, []);
   return (
     <div className={card}>
-      <p className="text-xs text-slate-500">Only the Super Admin can change approval workflows, so no approver can change the rules for their own approvals. Changes are logged.</p>
-      <label className="text-xs block w-72">Leave approval levels
-        <select className={inputCls} disabled={!canEdit} value={w.leave.levels} onChange={(e) => setW({ ...w, leave: { ...w.leave, levels: Number(e.target.value) } })}>
-          <option value={1}>1 — reporting manager</option><option value={2}>2 — manager, then manager's manager</option>
+      <p className="text-xs text-slate-500">Only an admin with full access can choose themselves as the director. Changes are logged.</p>
+      <p className="text-xs">Leave: reporting manager, then HR, then director. All three must approve.</p>
+      <p className="text-xs">Recruitment budget: the director or Finance approves each job requisition. Admins can also do it.</p>
+      <label className="text-xs block w-72">Director
+        <select className={inputCls} disabled={!canEdit} value={directorId} onChange={(e) => setDirectorId(e.target.value)}>
+          <option value="">Not chosen (Super Admin or Admin approves leave)</option>
+          {employees.map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode}) · {e.designation}</option>)}
         </select>
       </label>
-      <p className="text-xs">Expense claims: {w.expense.description} · Asset requests: {w.asset.description}</p>
-      {canEdit && <button className={btn(PRIMARY)} onClick={() => save({ leave: { levels: w.leave.levels } })}>Save</button>}
+      <p className="text-xs">Asset requests: {s.asset.description}</p>
+      {canEdit && <button className={btn(PRIMARY)} onClick={() => save({ leave: { directorId: directorId || null } })}>Save</button>}
     </div>
   );
 };

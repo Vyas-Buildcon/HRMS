@@ -96,9 +96,8 @@ export const SetPasswordPage: React.FC<SetPasswordPageProps> = ({ onDone: _onDon
       if (!res.ok) {
         throw new Error(data.error || 'Failed to set password.');
       }
-      if (data.accessToken) {
-        setAuthToken(data.accessToken);
-      }
+      // Replaces whoever was signed in on this browser before
+      setAuthToken(data.accessToken || null);
       setSuccess(true);
       setTimeout(() => {
         window.history.replaceState({}, '', '/');
@@ -136,6 +135,7 @@ export const SetPasswordPage: React.FC<SetPasswordPageProps> = ({ onDone: _onDon
             <p className="text-xs text-rose-300/90 leading-relaxed">{tokenErrorMsg}</p>
             <button
               onClick={() => {
+                setAuthToken(null); // never drop this visitor into someone else's open session
                 window.history.replaceState({}, '', '/');
                 window.location.reload();
               }}

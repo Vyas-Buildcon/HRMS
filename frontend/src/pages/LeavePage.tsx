@@ -14,6 +14,14 @@ const STATUS_STYLE: Record<string, string> = {
   REJECTED: 'bg-rose-100 text-rose-800',
   CANCELLED: 'bg-slate-100 text-slate-600',
 };
+const STEP_STYLE: Record<string, string> = {
+  DONE: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  CURRENT: 'bg-amber-50 text-amber-800 border-amber-300',
+  NEXT: 'bg-white text-slate-400 border-slate-200',
+  SKIPPED: 'bg-slate-50 text-slate-400 border-slate-200',
+  REJECTED: 'bg-rose-50 text-rose-700 border-rose-200',
+};
+const STEP_TEXT: Record<string, string> = { DONE: 'approved', CURRENT: 'waiting', NEXT: 'next', SKIPPED: 'not needed', REJECTED: 'rejected' };
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -44,6 +52,7 @@ export const LeavePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
   const isHr = canWriteMaster(role);
+  const canConfigure = isHr || role === 'ADMIN_2';
   const seesAll = LEAVE_READ_ALL.includes(role);
   const readOnly = isReadOnlyRole(role);
 
@@ -70,7 +79,7 @@ export const LeavePage: React.FC = () => {
   };
   useEffect(() => {
     load();
-    if (isHr) employeeService.getEmployees().then((r) => setEmployees(r.employees)).catch(() => {});
+    if (canConfigure) employeeService.getEmployees().then((r) => setEmployees(r.employees)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -91,7 +100,7 @@ export const LeavePage: React.FC = () => {
     try {
       if (_editId) {
         await leaveService.edit(_editId, data);
-        flash('Leave changed. It has gone back to your manager for approval.');
+        flash('Leave changed. It has gone back for approval from the first step.');
       } else {
         await leaveService.apply(data);
         flash('Leave applied and sent for approval.');
@@ -114,8 +123,8 @@ export const LeavePage: React.FC = () => {
     setBusy(true);
     setErrors([]);
     try {
-      await leaveService.decide(deciding.req._id, deciding.status, comment.trim() || undefined);
-      flash(`Leave ${deciding.status.toLowerCase()}.`);
+      const { leave } = await leaveService.decide(deciding.req._id, deciding.status, comment.trim() || undefined);
+      flash(leave.status === 'PENDING' ? `Approved. Now waiting for ${leave.approverName}.` : `Leave ${deciding.status.toLowerCase()}.`);
       setDeciding(null);
       load();
     } catch (err: any) {
@@ -128,9 +137,10 @@ export const LeavePage: React.FC = () => {
   // ---------------------------------------------------------------- delegate
   const [delegate, setDelegate] = useState<{ delegateId: string; delegateName: string; from: string; until: string } | null>(null);
   const [delegateForm, setDelegateForm] = useState<{ delegateId: string; from: string; until: string } | null>(null);
+  const [canDelegate, setCanDelegate] = useState(false);
   const [delegateOptions, setDelegateOptions] = useState<Employee[]>([]);
   useEffect(() => {
-    leaveService.getDelegate().then((r) => setDelegate(r.delegate)).catch(() => {});
+    leaveService.getDelegate().then((r) => { setDelegate(r.delegate); setCanDelegate(r.canDelegate); }).catch(() => {});
   }, []);
   const openDelegate = () => {
     setErrors([]);
@@ -154,8 +164,20 @@ export const LeavePage: React.FC = () => {
           {r.lopDays ? ` · ${r.lopDays} day(s) loss of pay` : ''}
         </p>
         <p className="text-slate-500">{r.reason}</p>
+        {!!r.steps?.length && r.status !== 'CANCELLED' && (
+          <div className="flex items-center gap-1 flex-wrap" aria-label="Approval progress">
+            {r.steps.map((st, i) => (
+              <React.Fragment key={st.stage}>
+                {i > 0 && <ChevronRight className="w-3 h-3 text-slate-300" />}
+                <span title={st.by ? `by ${st.by}` : undefined} className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${STEP_STYLE[st.state]}`}>
+                  {st.label}: {STEP_TEXT[st.state]}
+                </span>
+              </React.Fragment>
+            ))}
+          </div>
+        )}
         <p className="text-[11px] text-slate-400">
-          Approver: {r.approverName || 'HR'}
+          {r.status === 'PENDING' ? 'Waiting for' : 'Approver'}: {r.approverName || 'HR'}
           {r.reviewedBy ? ` · ${r.status.toLowerCase()} by ${r.reviewedBy}` : ''}
           {r.reviewComment || r.rejectionReason ? ` · "${r.reviewComment || r.rejectionReason}"` : ''}
           {r.appliedOnBehalfBy ? ` · applied by ${r.appliedOnBehalfBy}` : ''}
@@ -199,7 +221,7 @@ export const LeavePage: React.FC = () => {
     ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
     ['calendar', 'Team Calendar', true],
     ['all', 'All Requests', seesAll],
-    ['settings', 'Leave Settings', isHr || role === 'AUDITORS'],
+    ['settings', 'Leave Settings', canConfigure || role === 'AUDITORS'],
   ];
 
   return (
@@ -207,13 +229,15 @@ export const LeavePage: React.FC = () => {
       <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Leave Management</h1>
-          <p className="text-xs text-slate-300 mt-1">Requests go to your reporting manager (or their delegate) for approval.</p>
+          <p className="text-xs text-slate-300 mt-1">Requests are approved by your reporting manager, then HR, then the director.</p>
         </div>
         {!readOnly && (
           <div className="flex gap-2 flex-wrap">
-            <button onClick={openDelegate} className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/30 text-white font-semibold text-xs cursor-pointer">
-              {delegate ? `Delegate: ${delegate.delegateName}` : 'Set approval delegate'}
-            </button>
+            {(canDelegate || delegate) && (
+              <button onClick={openDelegate} className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/30 text-white font-semibold text-xs cursor-pointer">
+                {delegate ? `Delegate: ${delegate.delegateName}` : 'Set approval delegate'}
+              </button>
+            )}
             <button onClick={() => { setErrors([]); setForm({ ...emptyForm, leaveType: types.find((t) => t.active)?.code || 'CL' }); }} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-semibold text-xs cursor-pointer">
               <Plus className="w-4 h-4" /> Apply for leave
             </button>
@@ -259,7 +283,7 @@ export const LeavePage: React.FC = () => {
       {tab === 'approvals' && (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /> Requests from your team (directly or as a delegate / escalation). Your own leave goes to your manager.
+            <Users className="w-3.5 h-3.5" /> Requests waiting for your step: as manager, HR or director, or as a delegate / escalation. You never approve your own leave.
           </p>
           {approvals.length === 0 ? <p className="text-xs text-slate-400 bg-white p-8 rounded-xl border border-slate-200 text-center">Nothing waiting for your approval.</p> : approvals.map((r) => requestRow(r, true))}
         </div>
@@ -276,13 +300,13 @@ export const LeavePage: React.FC = () => {
         </div>
       )}
 
-      {tab === 'settings' && <LeaveSettingsPanel types={types} settings={settings} employees={employees} canEdit={isHr} onSaved={load} flash={flash} />}
+      {tab === 'settings' && <LeaveSettingsPanel types={types} settings={settings} employees={employees} canEdit={canConfigure} onSaved={load} flash={flash} />}
 
       {/* ---------------- apply / change */}
       {form && (
         <Modal title={form._editId ? 'Change leave' : 'Apply for leave'} onClose={() => setForm(null)}>
           <form onSubmit={submit} className="space-y-3 text-xs">
-            {form._editId && <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">Changing an approved leave sends it back to your manager for fresh approval.</p>}
+            {form._editId && <p className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">Changing a leave restarts its approval from the first step.</p>}
             {isHr && !form._editId && (
               <label className="block">
                 <span className="font-semibold text-slate-700">For employee</span>
@@ -401,7 +425,7 @@ export const LeavePage: React.FC = () => {
                 <input type="date" aria-label="Until" value={delegateForm.until} onChange={(e) => setDelegateForm({ ...delegateForm, until: e.target.value })} className={inputCls} />
               </div>
             )}
-            <p className="text-[11px] text-slate-400">Requests not handled within {settings?.slaDays ?? 3} day(s) also escalate to your own manager.</p>
+            <p className="text-[11px] text-slate-400">Requests not handled within {settings?.slaDays ?? 3} day(s) can also be decided by your own manager or HR.</p>
             <Errors list={errors} />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setDelegateForm(null)} className={btn('text-slate-600 hover:bg-slate-100')}>Cancel</button>
@@ -474,7 +498,10 @@ const TeamCalendar: React.FC = () => {
 
 // ==================================================================== HR settings
 
-const LeaveSettingsPanel: React.FC<{
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']; // index = weekendDays value
+const PROTECTED_TYPES = ['LOP', 'CO']; // needed by payroll and attendance
+
+export const LeaveSettingsPanel: React.FC<{
   types: LeaveType[];
   settings: LeaveSettings | null;
   employees: Employee[];
@@ -488,16 +515,40 @@ const LeaveSettingsPanel: React.FC<{
   const [yearEnd, setYearEnd] = useState<{ rows: YearEndRow[]; totals: Record<string, number>; dryRun: boolean } | null>(null);
   const [payoutMonth, setPayoutMonth] = useState(new Date().toISOString().slice(0, 7));
   const [sla, setSla] = useState(String(settings?.slaDays ?? 3));
+  const [weekend, setWeekend] = useState<number[]>(settings?.weekendDays ?? [5, 6]);
+  const [updateBalances, setUpdateBalances] = useState(true);
+  const entitlementChanged = !!editing?._id && editing.annualEntitlement !== types.find((t) => t._id === editing._id)?.annualEntitlement;
+
+  const saveRules = async (data: Partial<LeaveSettings>, ok: string) => {
+    try {
+      await leaveService.saveSettings(data);
+      flash(ok);
+      onSaved();
+    } catch (err: any) {
+      flash(err.message, false);
+    }
+  };
+
+  const removeType = async (t: LeaveType) => {
+    if (!window.confirm(`Delete ${t.name}? If anyone has already used it, it is switched off instead and old records are kept.`)) return;
+    try {
+      const res = await leaveService.deleteType(t._id);
+      flash(res.deleted ? `${t.name} deleted.` : `${t.name} has been used before, so it was switched off. Employees can no longer apply for it.`);
+      onSaved();
+    } catch (err: any) {
+      flash(err.message, false);
+    }
+  };
 
   const saveType = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
     setErrors([]);
     try {
-      await leaveService.saveType(editing, editing._id);
+      const res = await leaveService.saveType({ ...editing, updateBalances: entitlementChanged && updateBalances }, editing._id);
       setEditing(null);
       onSaved();
-      flash('Leave type saved.');
+      flash(`Leave type saved.${res.balancesUpdated ? ` ${res.balancesUpdated} employee balance(s) updated.` : ''}`);
     } catch (err: any) {
       setErrors(apiErrorMessages(err));
     }
@@ -538,7 +589,7 @@ const LeaveSettingsPanel: React.FC<{
           <tbody className="divide-y divide-slate-100">
             {types.map((t) => (
               <tr key={t._id} className={t.active ? '' : 'opacity-50'}>
-                <td className="py-2 px-3 font-semibold">{t.code} · {t.name}{t.paid ? '' : ' (unpaid)'}</td>
+                <td className="py-2 px-3 font-semibold">{t.code} · {t.name}{t.paid ? '' : ' (unpaid)'}{t.active ? '' : ' (off)'}</td>
                 <td className="py-2 px-3 font-mono">{t.annualEntitlement}</td>
                 <td className="py-2 px-3 font-mono">{t.carryForwardMax}</td>
                 <td className="py-2 px-3">{t.encashable ? `up to ${t.encashMax}` : 'No'}</td>
@@ -547,7 +598,14 @@ const LeaveSettingsPanel: React.FC<{
                 <td className="py-2 px-3">{t.gender !== 'ANY' ? `${t.gender.toLowerCase()} · ` : ''}{t.minServiceDays ? `${t.minServiceDays}d service` : 'all'}</td>
                 <td className="py-2 px-3">{t.sandwich ? 'Yes' : 'No'}</td>
                 <td className="py-2 px-3">{t.excessPolicy === 'LOP' ? 'Loss of pay' : 'Blocked'}</td>
-                <td className="py-2 px-3">{canEdit && <button onClick={() => { setErrors([]); setEditing(t); }} className="text-indigo-700 hover:underline cursor-pointer">Edit</button>}</td>
+                <td className="py-2 px-3">
+                  {canEdit && (
+                    <div className="flex gap-3">
+                      <button onClick={() => { setErrors([]); setUpdateBalances(true); setEditing(t); }} className="text-indigo-700 hover:underline cursor-pointer">Edit</button>
+                      {!PROTECTED_TYPES.includes(t.code) && <button onClick={() => removeType(t)} className="text-rose-700 hover:underline cursor-pointer">Delete</button>}
+                    </div>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -618,7 +676,16 @@ const LeaveSettingsPanel: React.FC<{
             <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
               <span>Approval SLA (days before escalation)</span>
               <input type="number" min={1} value={sla} onChange={(e) => setSla(e.target.value)} aria-label="SLA days" className="w-16 rounded-lg border border-slate-300 px-2 py-1" />
-              <button onClick={async () => { await leaveService.saveSettings({ slaDays: Number(sla) }); flash('SLA saved.'); onSaved(); }} className={btn('bg-white border border-slate-300')}>Save</button>
+              <button onClick={() => saveRules({ slaDays: Number(sla) }, 'SLA saved.')} className={btn('bg-white border border-slate-300')}>Save</button>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
+              <span>Weekly off</span>
+              {WEEKDAYS.map((d, i) => (
+                <label key={d} className="flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" checked={weekend.includes(i)} onChange={() => setWeekend(weekend.includes(i) ? weekend.filter((x) => x !== i) : [...weekend, i])} /> {d}
+                </label>
+              ))}
+              <button onClick={() => saveRules({ weekendDays: weekend }, 'Weekly off saved.')} className={btn('bg-white border border-slate-300')}>Save</button>
             </div>
           </div>
         </div>
@@ -653,8 +720,14 @@ const LeaveSettingsPanel: React.FC<{
               {flag('encashable', 'Encashable')}
               {flag('allowHalfDay', 'Half day allowed')}
               {flag('sandwich', 'Sandwich rule (count weekends / holidays in between)')}
-              {flag('active', 'Active')}
+              {editing.code !== 'LOP' && flag('active', 'Active')}
             </div>
+            {entitlementChanged && !PROTECTED_TYPES.includes(editing.code || '') && (
+              <label className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer">
+                <input type="checkbox" checked={updateBalances} onChange={(e) => setUpdateBalances(e.target.checked)} />
+                Also change everyone's balance for this year by the difference. Otherwise it applies to new employees and from the next year-end.
+              </label>
+            )}
             <div className="flex flex-wrap gap-4">
               <span className="font-semibold text-slate-700">Employment types:</span>
               {['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'].map((t) => (

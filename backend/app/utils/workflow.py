@@ -10,6 +10,7 @@ days, source, sourceId, label, status}. Rows of a locked payroll month cannot be
 
 from typing import Optional
 
+from app.auth.security import has_full_access
 from app.errors import ApiError
 from app.stores.db_store import db_store
 from app.utils.jsutil import now_iso, now_ms, rand_base36
@@ -61,6 +62,30 @@ def is_in_team(manager_emp_id: Optional[str], emp_id: Optional[str]) -> bool:
         seen.add(current)
         current = manager_of(current)
     return False
+
+
+def contact_email(emp: Optional[dict]) -> Optional[str]:
+    """Where to write to an employee: work e-mail, else their login, else the personal one."""
+    emp = emp or {}
+    return emp.get("workEmail") or (db_store.users.get(emp.get("userId") or "") or {}).get("email") or emp.get("personalEmail") or None
+
+
+def director_id() -> Optional[str]:
+    """Employee id of the director chosen in Admin > Workflows, while they are still active."""
+    from app.routes.admin import system_settings
+    emp = db_store.employees.get(system_settings()["workflows"]["leave"].get("directorId") or "")
+    return emp["_id"] if emp and emp.get("status") not in ("INACTIVE", "TERMINATED", "EXITED") else None
+
+
+def is_director(user: dict) -> bool:
+    me = my_employee_id(user)
+    return bool(me) and me == director_id()
+
+
+def top_admins() -> list:
+    """Active logins with full access, or the Admins when there is none."""
+    active = [u for u in db_store.users.values() if u.get("isActive", True)]
+    return [u for u in active if has_full_access(u)] or [u for u in active if u.get("role") == "ADMIN"]
 
 
 def notify_user(user_id: Optional[str], title: str, message: str, kind: str = "SYSTEM") -> None:

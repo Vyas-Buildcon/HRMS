@@ -450,6 +450,10 @@ async def _ensure_indexes(database) -> None:
         print("[mongo] index creation skipped:", err)
 
 
+def _apply_role_corrections() -> None:
+    db_store.apply_role_corrections(modules_store.systemSettings.setdefault("roleCorrections", {"_id": "roleCorrections"}))
+
+
 async def ensure_ready() -> None:
     """Connect and load data once per process (lazily, so it also works without startup hooks)."""
     global _ready, _file_mode
@@ -461,6 +465,7 @@ async def ensure_ready() -> None:
             raise RuntimeError("MONGODB_URI must be set when running on Vercel.")
         _load_from_file()
         _file_mode = True
+        _apply_role_corrections()
         _ready = True
         print("[mongo] MONGODB_URI not set. Operating with local file persistence.")
         return
@@ -488,6 +493,7 @@ async def ensure_ready() -> None:
             await _load_collection(database, b)
             _versions[b.name] = remote.get(b.name, 0)
         print(f'[mongo] Loaded existing data from MongoDB ("{_db_name()}").')
+    _apply_role_corrections()  # saved with the first request's changes
     await _ensure_indexes(database)
     _ready = True
 
