@@ -59,6 +59,8 @@ export interface LeaveRequestItem {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   appliedAt: string;
   approverName?: string;
+  /** Manager -> HR -> Director progress; empty for leave decided before this flow existed. */
+  steps?: { stage: string; label: string; state: 'DONE' | 'CURRENT' | 'NEXT' | 'SKIPPED' | 'REJECTED'; by?: string | null }[];
   reviewedBy?: string;
   reviewComment?: string;
   rejectionReason?: string;
@@ -96,8 +98,10 @@ const post = <T>(path: string, body?: unknown, method = 'POST') => request<T>(pa
 
 export const leaveService = {
   getTypes: () => request<{ types: LeaveType[]; settings: LeaveSettings }>('/leave/types'),
-  saveType: (data: Partial<LeaveType>, id?: string) =>
-    post<{ type: LeaveType }>(id ? `/leave/types/${id}` : '/leave/types', data, id ? 'PUT' : 'POST'),
+  saveType: (data: Partial<LeaveType> & { updateBalances?: boolean }, id?: string) =>
+    post<{ type: LeaveType; balancesUpdated: number }>(id ? `/leave/types/${id}` : '/leave/types', data, id ? 'PUT' : 'POST'),
+  /** deleted is false when the type was used before and is only switched off. */
+  deleteType: (id: string) => request<{ deleted: boolean }>(`/leave/types/${id}`, { method: 'DELETE' }),
   saveSettings: (data: Partial<LeaveSettings>) => post<{ settings: LeaveSettings }>('/leave/settings', data, 'PUT'),
 
   getBalance: (employeeId?: string) =>
@@ -120,7 +124,7 @@ export const leaveService = {
       holidays: Record<string, string>;
     }>(`/leave/calendar?month=${month}`),
 
-  getDelegate: () => request<{ delegate: { delegateId: string; delegateName: string; from: string; until: string } | null }>('/leave/delegate'),
+  getDelegate: () => request<{ delegate: { delegateId: string; delegateName: string; from: string; until: string } | null; canDelegate: boolean }>('/leave/delegate'),
   setDelegate: (data: { delegateId?: string; from?: string; until?: string }) => post<{ delegate: unknown }>('/leave/delegate', data, 'PUT'),
 
   adjust: (employeeId: string, data: { leaveType: string; days: number; reason: string }) =>

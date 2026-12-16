@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { SalaryFields, emptySalary } from '../components/common/SalaryFields';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse } from '../types/employee';
 import { canWriteMaster, canViewAllEmployees, apiErrorMessages } from '../utils/access';
@@ -95,15 +96,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string; personalEmail?: string } | null>(null);
+  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string; personalEmail?: string; sentTo: string } | null>(null);
   const [formData, setFormData] = useState({
     firstName: '',
     lastName: '',
     workEmail: '',
     personalEmail: '',
     phone: '',
-    panNumber: '',
-    aadhaarNumber: '',
     grade: '',
     extension: '',
     department: 'Engineering & Technology',
@@ -116,7 +115,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     probationMonths: 6,
     shift: 'Standard General (09:00 - 18:00)',
     location: '',
-    annualSalary: 0,
+    ...emptySalary,
   });
 
   // Modal State for Quick Add Department
@@ -294,11 +293,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     setFormErrors([]);
 
     // Same rules as the server, so mistakes show up before submitting
-    const pan = formData.panNumber.replace(/\s+/g, '').toUpperCase();
-    const aadhaar = formData.aadhaarNumber.replace(/[\s-]/g, '');
     const problems: string[] = [];
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) problems.push('PAN must be 10 characters in the format ABCDE1234F.');
-    if (!/^[2-9][0-9]{11}$/.test(aadhaar)) problems.push('Aadhaar must be a 12-digit number (cannot start with 0 or 1).');
     const phoneDigits = formData.phone.replace(/[\s\-()+]/g, '');
     if (!/^\d{10,13}$/.test(phoneDigits)) problems.push('Mobile number must have 10 to 13 digits.');
     if (problems.length > 0) {
@@ -308,14 +303,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
     setIsSubmitting(true);
     try {
-      const email = formData.workEmail.trim().toLowerCase();
       const name = `${formData.firstName} ${formData.lastName}`;
-      await employeeService.createEmployee({ ...formData, panNumber: pan, aadhaarNumber: aadhaar });
+      const created = await employeeService.createEmployee(formData);
       setIsAddModalOpen(false);
       setNewHireNotice({
         name,
-        email,
+        email: created.loginEmail,
         personalEmail: formData.personalEmail.trim().toLowerCase(),
+        sentTo: created.invite.sentTo,
       });
       setFormData({
         firstName: '',
@@ -323,8 +318,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         workEmail: '',
         personalEmail: '',
         phone: '',
-        panNumber: '',
-        aadhaarNumber: '',
         grade: '',
         extension: '',
         department: departments[0]?.name || '',
@@ -337,7 +330,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         probationMonths: 6,
         shift: 'Standard General (09:00 - 18:00)',
         location: locations[0]?.name || '',
-        annualSalary: 0,
+        ...emptySalary,
       });
       await fetchEmployees();
     } catch (err: any) {
@@ -589,7 +582,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
           <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Work Email (Login ID)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Login ID</span>
               <p className="font-mono font-bold text-slate-900 select-all">{newHireNotice.email}</p>
             </div>
             {newHireNotice.personalEmail && (
@@ -600,11 +593,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
             )}
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Secure password setup link emailed to employee</p>
+              <p className="text-xs text-slate-700">Password setup link sent to {newHireNotice.sentTo}</p>
             </div>
             <div className="text-right">
               <span className="text-[10px] text-slate-500 block">Status: Awaiting First Sign-in</span>
-              <span className="text-[10px] text-emerald-700 font-bold">8-Step Onboarding Enabled</span>
+              <span className="text-[10px] text-emerald-700 font-bold">9-Step Onboarding Enabled</span>
             </div>
           </div>
         </div>
@@ -902,7 +895,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                             </span>
                           </div>
                           <span className="text-[11px] text-slate-500 truncate block max-w-xs">
-                            {emp.workEmail}
+                            {emp.workEmail || emp.personalEmail || 'No email'}
                           </span>
                         </div>
                       </div>
@@ -1061,10 +1054,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Email *</label>
+                  <label className="block text-xs font-semibold text-slate-700">Work Email (optional)</label>
                   <input
                     type="email"
-                    required
                     value={formData.workEmail}
                     onChange={(e) => setFormData({ ...formData, workEmail: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
@@ -1072,10 +1064,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address *</label>
+                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address{formData.workEmail.trim() ? '' : ' *'}</label>
                   <input
                     type="email"
-                    required
+                    required={!formData.workEmail.trim()}
                     value={formData.personalEmail}
                     onChange={(e) => setFormData({ ...formData, personalEmail: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
@@ -1083,6 +1075,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                   />
                 </div>
               </div>
+
+              <p className="text-[11px] text-slate-500">The onboarding link goes to the work email. Without one, it goes to the personal email, which is then also the login.</p>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -1109,31 +1103,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">PAN *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={10}
-                    value={formData.panNumber}
-                    onChange={(e) => setFormData({ ...formData, panNumber: e.target.value.toUpperCase() })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                    placeholder="ABCDE1234F"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Aadhaar *</label>
-                  <input
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    maxLength={14}
-                    value={formData.aadhaarNumber}
-                    onChange={(e) => setFormData({ ...formData, aadhaarNumber: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    placeholder="1234 5678 9012"
-                  />
-                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Desk Extension</label>
                   <input
@@ -1366,20 +1335,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     />
                   </div>
                 )}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="1000"
-                    value={formData.annualSalary}
-                    onChange={(e) => setFormData({ ...formData, annualSalary: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="1200000"
-                  />
-                </div>
               </div>
+
+              <SalaryFields
+                value={{ basicDa: formData.basicDa, hra: formData.hra }}
+                onChange={(v) => setFormData({ ...formData, ...v })}
+              />
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                 <button
@@ -1418,7 +1379,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
             <div className="p-6 space-y-4 text-xs">
               <ol className="list-decimal pl-4 space-y-1 text-slate-600">
-                <li>Download the template and fill one employee per row (PAN, Aadhaar, mobile and joining date are required).</li>
+                <li>Download the template and fill one employee per row (mobile, joining date and a work or personal email are required; PAN and Aadhaar are optional, employees add them during onboarding).</li>
                 <li>Save it as CSV and upload it below. Use <strong>Validate only</strong> to check the file without saving anything.</li>
                 <li>Valid rows are imported; rows with errors are skipped and listed with the reason, so you can fix and re-upload just those.</li>
               </ol>

@@ -11,13 +11,13 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.auth.security import require_auth, require_role
+from app.auth.security import has_full_access, require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import DOCUMENTS, audit, read_body, read_fields_and_files, save_upload
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36
-from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_user
+from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_user, top_admins
 
 router = APIRouter()
 
@@ -28,17 +28,16 @@ QUEUES = {
     "IT_ADMIN": ("ADMIN", "ADMIN_1", "ADMIN_2"),
     "ICC": (),  # committee members are named people, see settings
 }
-CATEGORY_QUEUE = {
-    "HR": "HR", "LEAVE": "HR", "DOCUMENTS": "HR", "POLICY": "HR", "BENEFITS": "HR", "GENERAL": "HR",
-    "PAYROLL": "FINANCE", "FINANCE": "FINANCE", "REIMBURSEMENT": "FINANCE", "TAX": "FINANCE",
-    "ACCOUNTS": "ACCOUNTS",
-    "IT": "IT_ADMIN", "ADMIN": "IT_ADMIN", "FACILITIES": "IT_ADMIN", "ACCESS": "IT_ADMIN",
-    "POSH": "ICC", "GRIEVANCE": "ICC",
-}
 CONFIDENTIAL_QUEUES = ("ICC",)
 OPEN_STATES = ("OPEN", "IN_PROGRESS", "REOPENED")
-CONFIG_ROLES = ("SUPER_ADMIN",)
+SLA_ROLES = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2")  # response times
 READ_ALL_ROLES = ("SUPER_ADMIN", "AUDITORS")   # every non-confidential ticket, read-only
+
+
+def ticket_categories() -> dict:
+    """{category: team}, managed by admins in System Settings > Categories."""
+    from app.routes.admin import system_settings
+    return system_settings()["categories"]["ticketCategories"]
 
 
 def settings() -> dict:
@@ -60,7 +59,7 @@ def _migrate() -> None:
         return
     for r in list(modules_store.hrRequests.values()):
         cat = (r.get("category") or "GENERAL").upper()
-        queue = CATEGORY_QUEUE.get(cat, "HR")
+        queue = ticket_categories().get(cat, "HR")
         tid = r["_id"]
         if tid in modules_store.tickets:
             continue
@@ -104,7 +103,7 @@ def _check_sla(t: dict) -> None:
         t.update({"escalationLevel": level, "slaBreached": True, "escalatedAt": now_iso()})
         t["history"].append({"action": f"ESCALATED_L{level}", "at": now_iso(), "by": "System (SLA breach)"})
         # level 1: whole queue + Super Admin; level 2: Super Admin again with the next deadline
-        targets = [u["_id"] for u in db_store.users.values() if u.get("role") in CONFIG_ROLES]
+        targets = [u["_id"] for u in top_admins()]
         if t["queue"] != "ICC":
             targets += [u["_id"] for u in db_store.users.values() if u.get("role") in QUEUES[t["queue"]]]
         else:
@@ -143,17 +142,25 @@ def _ticket(tid: str, user: dict) -> dict:
 async def get_settings(user: dict = Depends(require_auth)):
     s = settings()
     return {"settings": {**s, "iccMembers": [{"userId": u, "name": actor_name(db_store.users[u])} for u in s["iccMemberUserIds"] if u in db_store.users]},
-            "categories": CATEGORY_QUEUE, "canConfigure": user.get("role") in CONFIG_ROLES}
+            "categories": ticket_categories(), "canConfigure": user.get("role") in SLA_ROLES, "canConfigureIcc": has_full_access(user)}
 
 
 @router.put("/helpdesk/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*CONFIG_ROLES))):
+async def save_settings(request: Request, user: dict = Depends(require_role(*SLA_ROLES))):
     b = await read_body(request)
+    if "iccMemberUserIds" in b and not has_full_access(user):
+        raise ApiError(403, "Only a Super Admin can change the complaints committee.")
     s = settings()
     old = {"slaHours": dict(s["slaHours"]), "iccMemberUserIds": list(s["iccMemberUserIds"])}
     for p, h in (b.get("slaHours") or {}).items():
         if p in s["slaHours"]:
-            s["slaHours"][p] = max(0.0, float(h))
+            try:
+                hours = float(h)
+            except (TypeError, ValueError):
+                hours = -1
+            if not 0 <= hours <= 8760:
+                raise ApiError(400, "Response times must be a number of hours.")
+            s["slaHours"][p] = hours
     if "iccMemberUserIds" in b:
         ids = [u for u in b["iccMemberUserIds"] if u in db_store.users]
         if not ids:
@@ -198,8 +205,8 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
     cat = js_str(b.get("category") or "").upper()
     subject, desc = js_str(b.get("subject") or "").strip(), js_str(b.get("description") or "").strip()
     priority = js_str(b.get("priority") or "MEDIUM").upper()
-    if cat not in CATEGORY_QUEUE:
-        raise ApiError(400, f"Category must be one of {', '.join(CATEGORY_QUEUE)}.")
+    if cat not in ticket_categories():
+        raise ApiError(400, f"Category must be one of {', '.join(ticket_categories())}.")
     if not subject or not desc:
         raise ApiError(400, "Subject and description are required.")
     if priority not in ("HIGH", "MEDIUM", "LOW"):
@@ -208,7 +215,7 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
     if upload:
         saved = await save_upload(upload, DOCUMENTS)
         attachment = {"fileName": upload.filename, "fileUrl": f"/uploads/documents/{saved['storedFileName']}"}
-    queue = CATEGORY_QUEUE[cat]
+    queue = ticket_categories()[cat]
     seq = len(modules_store.tickets) + 1001
     tid = f"tkt_{now_ms()}_{rand_base36(4)}"
     me = my_employee_id(user)
@@ -227,7 +234,7 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
         t["assignedTo"] = actor_name(db_store.users[others[0]]) if others else "Super Admin (no other agent)"
         t["history"].append({"action": "ASSIGNED_AWAY_FROM_RAISER", "at": now_iso(), "by": "System", "to": t["assignedTo"]})
         if not others:
-            others = [u["_id"] for u in db_store.users.values() if u.get("role") in CONFIG_ROLES]
+            others = [u["_id"] for u in top_admins() if u["_id"] != user["_id"]]
     modules_store.tickets[tid] = t
     for a in others:
         notify_user(a, f"New {'confidential ' if t['confidential'] else ''}ticket", f"{t['ticketNumber']}: {subject if not t['confidential'] else 'confidential complaint'}", "HELPDESK")
@@ -337,7 +344,7 @@ async def close(tid: str, request: Request, user: dict = Depends(require_auth)):
 
 
 @router.post("/helpdesk/escalations/run")
-async def run_escalations(user: dict = Depends(require_role(*CONFIG_ROLES, "ADMIN", "ADMIN_1"))):
+async def run_escalations(user: dict = Depends(require_role("SUPER_ADMIN", "ADMIN", "ADMIN_1"))):
     _migrate()
     before = {t["_id"]: t.get("escalationLevel", 0) for t in modules_store.tickets.values()}
     for t in modules_store.tickets.values():

@@ -13,6 +13,7 @@ from app.routes.common import LOGOS, audit, read_body, save_upload
 from app.services.mailer import send_mail
 from app.stores.db_store import db_store
 from app.utils.jsutil import js_str, now_iso, now_ms, truthy
+from app.utils.workflow import contact_email
 
 router = APIRouter()
 
@@ -304,7 +305,9 @@ async def create_grade(request: Request, user: dict = Depends(require_org_write)
 # -------------------------------------------------------------- org chart
 
 @router.get("/organization/hierarchy")
-async def hierarchy(_: dict = Depends(require_auth)):
+async def hierarchy(user: dict = Depends(require_auth)):
+    if user.get("role") == "EMPLOYEE":
+        raise ApiError(403, "The organisation chart is not available for your role.")
     employees = list(db_store.employees.values())
     ids = {e["_id"] for e in employees}
 
@@ -412,13 +415,13 @@ async def contact_manager(request: Request, user: dict = Depends(require_auth)):
     body = await read_body(request)
     # The address comes from the manager's employee record, never from the browser.
     manager = db_store.employees.get(js_str(body.get("managerEmployeeId") or ""))
-    manager_email = (manager or {}).get("workEmail")
+    manager_email = contact_email(manager)
     manager_name = f"{manager.get('firstName', '')} {manager.get('lastName', '')}".strip() if manager else None
     message = body.get("message")
     if not manager:
         raise ApiError(404, "Manager not found.")
     if not truthy(manager_email):
-        raise ApiError(400, "This manager has no work e-mail on record.")
+        raise ApiError(400, "This manager has no e-mail on record.")
     if not truthy(message):
         raise ApiError(400, "A message is required.")
 

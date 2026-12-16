@@ -23,11 +23,13 @@ from app.auth.employee_access import (
     reportee_ids,
 )
 from app.auth.module_access import can_write
-from app.auth.security import require_auth, require_role
+from app.auth.security import has_full_access, require_auth, require_role
 from app.errors import ApiError
-from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, read_fields_and_files, unusable_password_hash
+from app.routes.common import EMAIL_RE, audit, invite_address, issue_invite, read_body, read_fields_and_files, unusable_password_hash
 from app.routes.onboarding import ensure_onboarding_submission
+from app.services.mailer import send_notice_mail
 from app.stores.db_store import db_store
+from app.utils.workflow import notify_user
 from app.utils.jsutil import add_months_date, is_finite_number, js_str, now_iso, num, today_str, truthy
 
 router = APIRouter()
@@ -43,14 +45,11 @@ INACTIVE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE")
 REQUIRED_FIELDS = {
     "firstName": "First name",
     "lastName": "Last name",
-    "workEmail": "Work email",
     "phone": "Mobile number",
     "department": "Department",
     "designation": "Designation",
     "joiningDate": "Date of joining",
-    "panNumber": "PAN",
-    "aadhaarNumber": "Aadhaar",
-}
+}  # plus a work or a personal e-mail; PAN and Aadhaar are filled in by the employee during onboarding
 
 # Bulk import template columns (in order)
 IMPORT_COLUMNS = [
@@ -62,10 +61,11 @@ MAX_IMPORT_ROWS = 500
 
 SELF_EDITABLE_FIELDS = ("personalEmail", "phone", "alternatePhone", "bio", "currentAddress", "emergencyContact")
 
-# Fields HR / admins may change through PUT /employees/{id}. Login e-mail, employee code and
-# status have their own flows (status: PATCH /status, exits: F&F).
+# Fields HR / admins may change through PUT /employees/{id}. Employee code and status have their
+# own flows (status: PATCH /status, exits: F&F). The login e-mail follows the work / personal e-mail.
 MASTER_EDITABLE_FIELDS = SELF_EDITABLE_FIELDS + (
-    "firstName", "middleName", "lastName", "gender", "dob", "bloodGroup", "permanentAddress",
+    "workEmail",
+    "firstName", "middleName", "lastName", "gender", "maritalStatus", "dob", "bloodGroup", "permanentAddress",
     "department", "subdepartment", "designation", "grade", "reportingManagerId", "joiningDate",
     "employmentType", "probationMonths", "probationEndDate", "shift", "location", "annualSalary",
     "extension", "panNumber", "aadhaarNumber", "uanNumber", "esiNumber",
@@ -126,6 +126,126 @@ def _identity_index(exclude_emp_id: Optional[str] = None) -> dict:
         if st.get("aadhaarNumber"):
             aadhaars.add(_norm_aadhaar(st["aadhaarNumber"]))
     return {"emails": emails, "pans": pans, "aadhaars": aadhaars}
+
+
+def emails_in_use(exclude_emp: Optional[dict] = None) -> set:
+    """Login and work e-mails of everyone else."""
+    emp = exclude_emp or {}
+    return ({(u.get("email") or "").strip().lower() for u in db_store.users.values() if u["_id"] != emp.get("userId")}
+            | {(e.get("workEmail") or "").strip().lower() for e in db_store.employees.values() if e["_id"] != emp.get("_id")}) - {""}
+
+
+def login_email(work: str, personal: str, errors: list, in_use: Optional[set] = None) -> str:
+    """The e-mail a person signs in with: the work one, else the personal one. Adds to `errors` when
+    neither is given, one is invalid, or it belongs to someone else."""
+    if not work and not personal:
+        errors.append("Enter a work email or a personal email. The onboarding link is sent there.")
+    for value, label in ((work, "Work email"), (personal, "Personal email")):
+        if value and not EMAIL_RE.match(value):
+            errors.append(f"{label} is not a valid e-mail address.")
+    login = work or personal
+    if login and login in (emails_in_use() if in_use is None else in_use):
+        errors.append(f"An employee or login with e-mail {login} already exists.")
+    return login
+
+
+ADMIN_LOGINS = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2")
+
+
+def _plan_email_change(actor: dict, emp: dict, incoming: dict, errors: list) -> tuple:
+    """(clean e-mail fields, new login e-mail or None) for HR's edit of someone's work / personal e-mail."""
+    old = {k: _text(emp.get(k)).lower() for k in ("workEmail", "personalEmail")}
+    new = {k: _text(incoming[k]).lower() if k in incoming else old[k] for k in old}
+    if new == old:
+        return {}, None
+    login = db_store.users.get(emp.get("userId") or "")
+    role = (login or {}).get("role")
+    if (role in ADMIN_LOGINS and actor.get("role") not in ("SUPER_ADMIN", "ADMIN")) or (
+            has_full_access(login) and not has_full_access(actor)):
+        errors.append("Only a Super Admin or an Admin with full access can change the e-mail of this login." if has_full_access(login)
+                      else "Only an administrator can change the e-mail of an admin login.")
+        return {}, None
+    target = login_email(new["workEmail"], new["personalEmail"], errors, emails_in_use(emp))
+    changed = {k: v or None for k, v in new.items() if v != old[k]}
+    # A login that was set up with some other e-mail keeps it
+    follows = login and (not old["workEmail"] or (login.get("email") or "").lower() == old["workEmail"])
+    return changed, target if follows and target != (login.get("email") or "").lower() else None
+
+
+async def _apply_email_change(request: Request, actor: dict, before: dict, emp: dict, new_login: Optional[str]) -> Optional[dict]:
+    """After the employee's e-mails were saved: keep the login and onboarding record in step and tell the
+    person. Returns the new invite when their password is not set yet."""
+    login = db_store.users.get(emp.get("userId") or "")
+    sub = next((s for s in db_store.get_onboarding_submissions() if s.get("employeeId") == emp["_id"]), None)
+    if sub:
+        patch = {"workEmail": emp.get("workEmail") or "", "personalEmail": emp.get("personalEmail") or ""}
+        sections = sub.get("sectionsData") or {}
+        if sections.get("core"):
+            patch["sectionsData"] = {**sections, "core": {**sections["core"], "personalEmail": patch["personalEmail"]}}
+        db_store.update_onboarding_submission(sub["_id"], patch)
+    if not login:
+        return None
+    old_login = login.get("email")
+    old_address = invite_address(login, before)
+    if new_login:
+        login = db_store.update_user(login["_id"], {"email": new_login})
+        audit(actor, "LOGIN_EMAIL_CHANGED", "ADMIN", "User", login["_id"],
+              {"employeeCode": emp.get("employeeCode"), "changes": [{"field": "email", "oldValue": old_login, "newValue": new_login}]})
+    if login.get("passwordPending"):
+        if new_login or invite_address(login, emp) != old_address:
+            return await issue_invite(request, login, emp, actor, True)  # the earlier link stops working
+        return None
+    if new_login:
+        name = f"{emp.get('firstName')} {emp.get('lastName')}"
+        message = f"You now sign in to the HRMS with {new_login}. Your password has not changed."
+        notify_user(login["_id"], "Your login email was changed", message, "ADMIN")
+        try:
+            await send_notice_mail([{"name": name, "email": new_login}, {"name": name, "email": old_login}], "Your HRMS login email was changed",
+                                   message, [("Old login email", old_login), ("New login email", new_login)],
+                                   "If you did not expect this, contact HR.")
+        except Exception as err:  # noqa: BLE001
+            print("[mailer] Login change e-mail failed:", err)
+    return None
+
+
+def joining_salary(body: dict, errors: list) -> Optional[dict]:
+    """Yearly Basic + DA and HRA from HR's add-employee form, with Gross CTC as their sum.
+    None when neither was sent (bulk import and recruitment give the annual CTC directly)."""
+    if body.get("basicDa") in (None, "") and body.get("hra") in (None, ""):
+        return None
+    out = {}
+    for key, label in (("basicDa", "Basic + DA"), ("hra", "HRA")):
+        v = num(body.get(key)) if body.get(key) not in (None, "") else None
+        if v is None:
+            errors.append(f"{label} is required.")
+        elif not is_finite_number(v) or v < 0:
+            errors.append(f"{label} must be a positive number.")
+        else:
+            out[key] = v
+    if len(out) < 2:
+        return None
+    return {**out, "grossCtc": round(out["basicDa"] + out["hra"], 2)}
+
+
+def identity_numbers(emp: dict, data: dict) -> dict:
+    """employee.statutory with the PAN / Aadhaar the employee entered in onboarding. Same checks as
+    everywhere else: valid format and not registered to another employee."""
+    errors: list = []
+    clean: dict = {}
+    _validate_common({k: data.get(k) for k in ("panNumber", "aadhaarNumber")}, errors, clean)
+    index = _identity_index(exclude_emp_id=emp["_id"])
+    if clean.get("panNumber") in index["pans"]:
+        errors.append("This PAN is already registered to another employee. Please check it or contact HR.")
+    if clean.get("aadhaarNumber") in index["aadhaars"]:
+        errors.append("This Aadhaar is already registered to another employee. Please check it or contact HR.")
+    if errors:
+        raise ApiError(400, " ".join(errors), errors=errors)
+    st = {**(emp.get("statutory") or {}), **clean}
+    if clean.get("panNumber"):
+        st["panMasked"] = mask_pan(clean["panNumber"])
+    if clean.get("aadhaarNumber"):
+        st["aadhaarMasked"] = mask_tail(clean["aadhaarNumber"])
+    return st
 
 
 def _resolve_manager(value: str) -> Optional[dict]:
@@ -220,7 +340,7 @@ def _validate_common(body: dict, errors: list, clean: dict) -> None:
         if not AADHAAR_RE.match(v):
             errors.append("Aadhaar must be a 12-digit number (cannot start with 0 or 1).")
         clean["aadhaarNumber"] = v
-    for key in ("firstName", "lastName", "middleName", "designation", "subdepartment", "gender",
+    for key in ("firstName", "lastName", "middleName", "designation", "subdepartment", "gender", "maritalStatus",
                 "bloodGroup", "extension", "shift", "bio", "uanNumber", "esiNumber"):
         if key in body and body[key] is not None and not isinstance(body[key], (dict, list)):
             clean[key] = _text(body[key])
@@ -236,14 +356,15 @@ def _validate_new(body: dict, index: dict) -> tuple:
             errors.append(f"{label} is required.")
 
     work_email = _text(body.get("workEmail")).lower()
-    if work_email:
-        if not EMAIL_RE.match(work_email):
-            errors.append("Work email is not a valid e-mail address.")
-        elif work_email in index["emails"]:
-            errors.append(f"An employee or login with e-mail {work_email} already exists.")
-    clean["workEmail"] = work_email
+    login = login_email(work_email, _text(body.get("personalEmail")).lower(), errors, index["emails"])
+    clean["workEmail"], clean["loginEmail"] = work_email, login
 
-    _validate_common(body, errors, clean)
+    _validate_common({k: v for k, v in body.items() if k != "personalEmail"}, errors, clean)
+    clean["personalEmail"] = _text(body.get("personalEmail")).lower()
+    salary = joining_salary(body, errors)
+    if salary:
+        clean["joiningSalary"] = salary
+        clean["annualSalary"] = salary["grossCtc"]
 
     if clean.get("panNumber") and clean["panNumber"] in index["pans"]:
         errors.append(f"PAN {mask_pan(clean['panNumber'])} is already registered to another employee.")
@@ -273,7 +394,7 @@ def _validate_new(body: dict, index: dict) -> tuple:
             clean["probationMonths"] = int(months)
 
     if not errors:
-        index["emails"].add(work_email)
+        index["emails"].add(login)
         if clean.get("panNumber"):
             index["pans"].add(clean["panNumber"])
         if clean.get("aadhaarNumber"):
@@ -290,7 +411,7 @@ def _manager_label(mgr: Optional[dict]) -> Optional[str]:
 def _create_records(actor: dict, clean: dict) -> tuple:
     """Creates the login, employee record and onboarding submission. Returns (user, employee, submission)."""
     new_user = db_store.create_user({
-        "email": clean["workEmail"],
+        "email": clean["loginEmail"],
         "passwordHash": unusable_password_hash(),
         "passwordPending": True,
         "firstName": clean["firstName"],
@@ -306,10 +427,8 @@ def _create_records(actor: dict, clean: dict) -> tuple:
     probation_months = clean.get("probationMonths", 6)
     mgr = db_store.get_employee_by_id(clean.get("reportingManagerId"))
     statutory = {
-        "panNumber": clean["panNumber"],
-        "panMasked": mask_pan(clean["panNumber"]),
-        "aadhaarNumber": clean["aadhaarNumber"],
-        "aadhaarMasked": mask_tail(clean["aadhaarNumber"]),
+        **({"panNumber": clean["panNumber"], "panMasked": mask_pan(clean["panNumber"])} if clean.get("panNumber") else {}),
+        **({"aadhaarNumber": clean["aadhaarNumber"], "aadhaarMasked": mask_tail(clean["aadhaarNumber"])} if clean.get("aadhaarNumber") else {}),
     }
 
     record = {
@@ -325,8 +444,8 @@ def _create_records(actor: dict, clean: dict) -> tuple:
         "gender": clean.get("gender") or "Unspecified",
         "dob": clean.get("dob") or None,
         "bloodGroup": clean.get("bloodGroup") or None,
-        "personalEmail": clean.get("personalEmail") or clean["workEmail"],
-        "workEmail": clean["workEmail"],
+        "personalEmail": clean.get("personalEmail") or None,
+        "workEmail": clean["workEmail"] or None,
         "phone": clean["phone"],
         "extension": clean.get("extension") or None,
         "department": clean["department"],
@@ -343,7 +462,8 @@ def _create_records(actor: dict, clean: dict) -> tuple:
         "shift": clean.get("shift") or "Standard General (09:00 - 18:00)",
         "location": clean.get("location") or _default_location(),
         "annualSalary": clean.get("annualSalary"),
-        "statutory": statutory,
+        "joiningSalary": clean.get("joiningSalary"),  # Basic + DA / HRA split agreed at joining
+        "statutory": statutory or None,
     }
     new_emp = db_store.create_employee(record)  # None values are dropped by the store
     db_store.update_user(new_user["_id"], {"employeeId": new_emp["_id"]})
@@ -392,8 +512,15 @@ async def list_employees(
 
 
 @router.get("/employees/directory")
-async def employee_directory(search: Optional[str] = None, department: Optional[str] = None, _: dict = Depends(require_auth)):
-    """Company directory for everyone: public contact details only (no DOB, address, pay, IDs or bank)."""
+async def employee_directory(search: Optional[str] = None, department: Optional[str] = None, user: dict = Depends(require_auth)):
+    """Company directory: public contact details only (no DOB, address, pay, IDs or bank). Not for the
+    EMPLOYEE role; one who approves leave gets just names and designations, to choose a delegate from."""
+    fields = None
+    if user.get("role") == "EMPLOYEE":
+        from app.routes.leave import approves_leave
+        if not approves_leave(user):
+            raise ApiError(403, "The employee directory is not available for your role.")
+        fields = ("_id", "employeeCode", "firstName", "lastName", "designation")
     items = [e for e in db_store.employees.values() if e.get("status") not in INACTIVE_STATUSES]
     if department and department != "ALL":
         items = [e for e in items if (e.get("department") or "").lower() == department.lower()]
@@ -407,7 +534,10 @@ async def employee_directory(search: Optional[str] = None, department: Optional[
             or q in (e.get("workEmail") or "").lower()
         ]
     items.sort(key=lambda e: f"{e.get('firstName') or ''} {e.get('lastName') or ''}".lower())
-    return {"total": len(items), "employees": [directory_entry(e) for e in items]}
+    rows = [directory_entry(e) for e in items]
+    if fields:
+        rows = [{k: v for k, v in r.items() if k in fields} for r in rows]
+    return {"total": len(rows), "employees": rows}
 
 
 @router.get("/employees/import-template")
@@ -427,7 +557,9 @@ async def import_template(_: dict = Depends(require_master_write)):
     writer.writerow([example[c] for c in IMPORT_COLUMNS])
     body = (
         "# Lines starting with # are ignored. Delete the example row, add one employee per row.\n"
-        "# Required: firstName, lastName, workEmail, phone, department, designation, joiningDate (YYYY-MM-DD), panNumber, aadhaarNumber\n"
+        "# Required: firstName, lastName, phone, department, designation, joiningDate (YYYY-MM-DD)\n"
+        "# Also required: workEmail or personalEmail. The onboarding link goes to workEmail, else to personalEmail.\n"
+        "# panNumber and aadhaarNumber are optional; employees fill them in during onboarding.\n"
         + out.getvalue()
     )
     return Response(
@@ -486,7 +618,7 @@ async def create_employee(request: Request, actor: dict = Depends(require_master
             "message": "Employee record created and onboarding invite link sent.",
             "employee": present_employee(actor, new_emp),
             "submissionId": sub["_id"],
-            "loginEmail": clean["workEmail"],
+            "loginEmail": clean["loginEmail"],
             "invite": invite,
         },
         status_code=201,
@@ -541,7 +673,7 @@ async def bulk_import(request: Request, actor: dict = Depends(require_master_wri
         clean, errors = _validate_new(row, index)
         name = f"{row.get('firstName', '')} {row.get('lastName', '')}".strip()
         if errors:
-            results.append({"row": row_no, "name": name, "workEmail": row.get("workEmail"), "status": "FAILED", "errors": errors})
+            results.append({"row": row_no, "name": name, "workEmail": row.get("workEmail") or row.get("personalEmail"), "status": "FAILED", "errors": errors})
         else:
             valid.append((row_no, name, clean))
 
@@ -550,12 +682,12 @@ async def bulk_import(request: Request, actor: dict = Depends(require_master_wri
         for row_no, name, clean in valid:
             new_user, new_emp, _ = _create_records(actor, clean)
             created.append((new_user, new_emp))
-            results.append({"row": row_no, "name": name, "workEmail": clean["workEmail"], "status": "IMPORTED",
+            results.append({"row": row_no, "name": name, "workEmail": clean["loginEmail"], "status": "IMPORTED",
                             "employeeCode": new_emp["employeeCode"], "employeeId": new_emp["_id"]})
         if created and send_invites:
             await asyncio.gather(*(issue_invite(request, u, e, actor, False) for u, e in created))
     else:
-        results.extend({"row": r, "name": n, "workEmail": c["workEmail"], "status": "VALID"} for r, n, c in valid)
+        results.extend({"row": r, "name": n, "workEmail": c["loginEmail"], "status": "VALID"} for r, n, c in valid)
 
     results.sort(key=lambda r: r["row"])
     summary = {"totalRows": len(rows), "imported": len(created), "valid": len(valid), "failed": len(rows) - len(valid), "dryRun": dry_run}
@@ -614,7 +746,12 @@ async def update_employee(emp_id: str, request: Request, user: dict = Depends(re
     for key in ("firstName", "lastName", "department", "designation", "joiningDate", "phone"):
         if key in incoming and not _text(incoming[key]):
             errors.append(f"{REQUIRED_FIELDS.get(key, key)} cannot be empty.")
+    email_fields = {k: incoming.pop(k) for k in ("workEmail", "personalEmail") if k in incoming} if is_master else {}
     _validate_common(incoming, errors, clean)
+    new_login = None
+    if email_fields:
+        email_clean, new_login = _plan_email_change(user, emp, email_fields, errors)
+        clean.update(email_clean)
     for key in ("currentAddress", "permanentAddress", "emergencyContact", "bankInfo"):
         if key in incoming:
             if incoming[key] is not None and not isinstance(incoming[key], dict):
@@ -711,7 +848,10 @@ async def update_employee(emp_id: str, request: Request, user: dict = Depends(re
         "updatedFields": sorted({c["field"].split(".")[0] for c in changes}),
         "changes": changes,
     })
-    return {"success": True, "employee": present_employee(user, updated), "changes": changes}
+    invite = None
+    if "workEmail" in applied or (is_master and "personalEmail" in applied):
+        invite = await _apply_email_change(request, user, before, updated, new_login)
+    return {"success": True, "employee": present_employee(user, updated), "changes": changes, "invite": invite, "loginEmail": new_login}
 
 
 @router.patch("/employees/{emp_id}/status")

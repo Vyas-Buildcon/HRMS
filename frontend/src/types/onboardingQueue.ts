@@ -1,3 +1,10 @@
+/** What the server reports after sending an onboarding link. */
+export interface SentInvite {
+  sentTo: string;
+  expiresAt: string;
+  emailStatus?: string;
+}
+
 export interface InviteInfo {
   email: string;
   name: string;

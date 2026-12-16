@@ -1,6 +1,6 @@
 import { request, api, getAuthToken, API_BASE, ApiError } from './api';
 import { Employee, Department, Subdepartment, Designation, Location, OrgTreeNode, DirectoryEntry, Grade, ImportResponse } from '../types/employee';
-import { InviteInfo } from '../types/onboardingQueue';
+import { SentInvite } from '../types/onboardingQueue';
 
 export interface EmployeesResponse {
   total: number;
@@ -94,8 +94,8 @@ export const employeeService = {
     });
   },
 
-  async createEmployee(data: Partial<Employee> & { panNumber?: string; aadhaarNumber?: string }): Promise<{ success: boolean; employee: Employee; invite: InviteInfo }> {
-    return request<{ success: boolean; employee: Employee; invite: InviteInfo }>('/employees', {
+  async createEmployee(data: Partial<Employee> & { basicDa: number | ''; hra: number | '' }): Promise<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }> {
+    return request<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }>('/employees', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -104,8 +104,8 @@ export const employeeService = {
   async updateEmployee(
     id: string,
     data: Partial<Employee> & { panNumber?: string; aadhaarNumber?: string }
-  ): Promise<{ success: boolean; employee: Employee }> {
-    return request<{ success: boolean; employee: Employee }>(`/employees/${id}`, {
+  ): Promise<{ success: boolean; employee: Employee; loginEmail?: string | null; invite?: SentInvite | null }> {
+    return request(`/employees/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
     });

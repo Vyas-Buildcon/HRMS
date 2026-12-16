@@ -81,18 +81,6 @@ const PERMISSION_GROUPS: Record<string, { label: string; perms: { key: string; l
       { key: 'leave:configure', label: 'Configure Leave Quotas & Types' },
     ],
   },
-  expense: {
-    label: 'Expense Claims',
-    perms: [
-      { key: 'expense:apply', label: 'Submit Expense Claim' },
-      { key: 'expense:view_self', label: 'View Self Expenses' },
-      { key: 'expense:view_team', label: 'View Team Expenses' },
-      { key: 'expense:view_all', label: 'View All Expense Claims' },
-      { key: 'expense:approve_team', label: 'Approve Team Claims' },
-      { key: 'expense:approve_all', label: 'Approve All Claims' },
-      { key: 'expense:configure', label: 'Configure Expense Policies' },
-    ],
-  },
   payroll: {
     label: 'Payroll & Tax',
     perms: [

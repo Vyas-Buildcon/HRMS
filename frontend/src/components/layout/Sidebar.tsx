@@ -27,7 +27,6 @@ import {
   Settings,
   Clock,
   CalendarDays,
-  Receipt,
   Package,
   HeartPulse,
   Landmark,
@@ -90,11 +89,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         icon: Users,
         items: [
           {
-            // Employees get the public company directory, managers also their team, HR/admin roles the full master
+            // Managers get their team and the company directory, HR/admin roles the full master; not shown to employees
             id: 'employees',
             label: role === 'MANAGER' ? 'My Team & Directory' : 'Employee Directory',
             icon: Users,
-            roles: ALL_ENTERPRISE_ROLES,
+            roles: ALL_ENTERPRISE_ROLES.filter((r) => r !== 'EMPLOYEE'),
           },
           {
             id: 'organization',
@@ -149,7 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       },
       {
         id: 'mywork',
-        title: 'Time, Claims & Benefits',
+        title: 'Time & Benefits',
         icon: CalendarDays,
         items: [
           { id: 'attendance', label: isEmployee ? 'My Attendance' : 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES },
@@ -160,7 +159,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'],
           },
           { id: 'leave', label: isEmployee ? 'My Leave' : 'Leave', icon: CalendarDays, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'expenses', label: isEmployee ? 'My Claims' : 'Expense Claims', icon: Receipt, roles: ALL_ENTERPRISE_ROLES },
           { id: 'assets', label: isEmployee ? 'My Assets' : 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },
           { id: 'insurance', label: isEmployee ? 'My Benefits' : 'Insurance & Benefits', icon: HeartPulse, roles: ALL_ENTERPRISE_ROLES },
         ],
@@ -257,7 +255,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     });
 
   const isVisible = (item: NavItem) =>
-    item.roles.includes(role) && (!searchTerm || item.label.toLowerCase().includes(searchTerm));
+    (item.roles.includes(role) || (item.id === 'recruitment' && !!user?.isDirector)) && (!searchTerm || item.label.toLowerCase().includes(searchTerm));
 
   const dashboardItem: NavItem = {
     id: 'dashboard',

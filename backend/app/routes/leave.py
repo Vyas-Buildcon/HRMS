@@ -2,18 +2,22 @@
 Leave management: leave types and rules, balances, apply / approve / cancel, delegation and
 SLA escalation, team calendar, HR adjustments, year-end processing and the link to payroll.
 
-Approval routing
-- A request goes to the employee's reporting manager (a manager's own leave goes to *their*
-  manager, so nobody approves their own leave). No manager on record -> HR.
-- An active delegate of the approver may act for them.
-- A request still pending after the SLA (leaveSettings.slaDays) also becomes visible to the
-  approver's own manager (escalation).
-- HR may act on anyone's request except their own.
+Approval routing: reporting manager -> HR -> director. Leave is approved only after the last step;
+a rejection at any step is final.
+- No manager on record -> starts at HR. The director is chosen in Admin > Workflows; until one is
+  chosen (or when the director applies for leave) the Super Admin takes that step, or an Admin when
+  there is no Super Admin.
+- Nobody decides their own leave, and nobody has to approve the same request twice: a step whose
+  approver already approved an earlier one is skipped (e.g. the manager is also the director).
+- An active delegate of the manager / director may act for them.
+- A step still pending after the SLA (leaveSettings.slaDays) can also be decided by a stand-in:
+  manager step -> the manager's own manager or HR, HR step -> admins, director step -> Super Admin (else Admin).
 Balances: `used` counts approved paid days, `pending` counts days waiting for approval.
 Days beyond the balance are blocked, or become LOP when the type allows it.
 """
 
 import calendar
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -24,21 +28,25 @@ from app.auth.employee_access import MASTER_WRITE_ROLES
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import audit, read_body
+from app.services.mailer import send_notice_mail
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.workflow import (
-    actor_name, add_payroll_input, cancel_payroll_inputs, employee_name, is_in_team, manager_of,
-    my_employee_id, notify_employee, notify_roles,
+    actor_name, add_payroll_input, cancel_payroll_inputs, contact_email, employee_name, is_in_team, manager_of,
+    director_id, my_employee_id, notify_employee, notify_user,
 )
 
 router = APIRouter()
 
 HR_ROLES = MASTER_WRITE_ROLES  # ADMIN, SUPER_ADMIN, ADMIN_1, HR
+CONFIG_ROLES = HR_ROLES + ("ADMIN_2",)  # leave types, entitlements, balances, rules
 LEAVE_READ_ALL = HR_ROLES + ("ADMIN_2", "AUDITORS")
 GENDERS = ("ANY", "FEMALE", "MALE")
 EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
 OPEN = ("PENDING", "APPROVED")
+STAGES = ("MANAGER", "HR", "DIRECTOR")
+STAGE_LABEL = {"MANAGER": "Manager", "HR": "HR", "DIRECTOR": "Director"}
 
 DEFAULT_TYPES = [
     # code, name, balanceKey, entitlement, carryMax, encashable, encashMax, halfDay, backdatedDays, gender, minService, sandwich, excess, paid
@@ -52,21 +60,25 @@ DEFAULT_TYPES = [
     ("CO", "Compensatory Off", "compoff", 0, 0, False, 0, True, 30, "ANY", 0, False, "BLOCK", True),
 ]
 COMPOFF_KEY = "compoff"
+PROTECTED_CODES = ("LOP", "CO")  # unpaid days and comp-off credits depend on these
+LEGACY_CODES = {"CASUAL": "CL", "SICK": "SL", "EARNED": "EL", "MATERNITY": "ML", "PATERNITY": "PTL", "UNPAID": "LOP"}
+CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,9}$")
 
 
 # ------------------------------------------------------------------ setup
 
 def ensure_defaults() -> None:
+    if "settings" not in modules_store.leaveSettings:
+        modules_store.leaveSettings["settings"] = {"_id": "settings", "slaDays": 3, "weekendDays": [5, 6], "lastYearEnd": None}
+    removed = modules_store.leaveSettings["settings"].get("removedTypes") or []
     for code, name, key, ent, carry, encash, encash_max, half, back, gender, service, sandwich, excess, paid in DEFAULT_TYPES:
-        if f"lt_{code}" not in modules_store.leaveTypes:  # add any default type that is missing
+        if f"lt_{code}" not in modules_store.leaveTypes and code not in removed:  # add any default type that is missing
             modules_store.leaveTypes[f"lt_{code}"] = {
                 "_id": f"lt_{code}", "code": code, "name": name, "balanceKey": key, "annualEntitlement": ent,
                 "carryForwardMax": carry, "encashable": encash, "encashMax": encash_max, "allowHalfDay": half,
                 "maxBackdatedDays": back, "gender": gender, "minServiceDays": service, "employmentTypes": list(EMPLOYMENT_TYPES),
                 "sandwich": sandwich, "excessPolicy": excess, "paid": paid, "active": True,
             }
-    if "settings" not in modules_store.leaveSettings:
-        modules_store.leaveSettings["settings"] = {"_id": "settings", "slaDays": 3, "weekendDays": [5, 6], "lastYearEnd": None}
 
 
 def _settings() -> dict:
@@ -83,8 +95,7 @@ def _type(code_or_legacy: Optional[str]) -> dict:
     """Leave type by code. Older requests used names like CASUAL / SICK / EARNED / UNPAID."""
     ensure_defaults()
     value = (code_or_legacy or "").upper()
-    legacy = {"CASUAL": "CL", "SICK": "SL", "EARNED": "EL", "MATERNITY": "ML", "PATERNITY": "PTL", "UNPAID": "LOP"}
-    code = legacy.get(value, value)
+    code = LEGACY_CODES.get(value, value)
     t = next((t for t in modules_store.leaveTypes.values() if t["code"] == code), None)
     if not t:
         raise ApiError(400, f"Unknown leave type {code_or_legacy}.")
@@ -157,7 +168,7 @@ def credit_compoff(emp_id: str, days: float, expires_on: str, source_id: str) ->
 
 
 def _balance_doc(emp_id: str) -> dict:
-    bal = modules_store.get_leave_balance(emp_id)
+    bal = modules_store.leaveBalances.setdefault(emp_id, {})  # filled from the configured leave types
     for t in _types():
         key = t["balanceKey"]
         if key not in bal:
@@ -228,7 +239,7 @@ def _delegate_of(approver_emp_id: Optional[str]) -> Optional[str]:
 
 
 def _sla_breached(req: dict) -> bool:
-    applied = (req.get("appliedAt") or "")[:10]
+    applied = (req.get("stageSince") or req.get("appliedAt") or "")[:10]  # each step has its own clock
     if not applied:
         return False
     try:
@@ -237,38 +248,124 @@ def _sla_breached(req: dict) -> bool:
         return False
 
 
-def approvers_of(req: dict) -> dict:
-    """{employeeId: why} of people who may decide this request (HR handled separately)."""
-    out = {}
-    approver = req.get("approverId") or manager_of(req["employeeId"])
-    if approver:
-        out[approver] = "Reporting manager"
-        delegate = _delegate_of(approver)
-        if delegate and delegate != req["employeeId"]:
-            out[delegate] = f"Delegate of {employee_name(approver)}"
-        if req.get("status") == "PENDING" and _sla_breached(req):
-            nxt = manager_of(approver)
-            if nxt and nxt != req["employeeId"]:
-                out[nxt] = "Escalated (SLA passed)"
-    out.pop(req["employeeId"], None)  # never yourself
-    return out
+def _stage(req: dict) -> str:
+    """Current step. Requests from before the three-step flow: level 2 means a manager already approved."""
+    return req.get("stage") or ("HR" if int(req.get("level") or 1) >= 2 or not manager_of(req["employeeId"]) else "MANAGER")
+
+
+def _director_for(req: dict) -> Optional[str]:
+    """The director's employee id; None means a stand-in (see _director_standins) takes the director step."""
+    director = director_id()
+    return director if director != req["employeeId"] else None
+
+
+def _role_users(req: dict, *roles: str) -> list:
+    """Active logins with one of these roles, never the person whose leave it is."""
+    return [u for u in db_store.users.values()
+            if u.get("role") in roles and u.get("isActive", True) and my_employee_id(u) != req["employeeId"]]
+
+
+def _director_standins(req: dict) -> list:
+    return _role_users(req, "SUPER_ADMIN") or _role_users(req, "ADMIN")
+
+
+def _stage_users(req: dict) -> list:
+    """Logins that take the current step when it belongs to a role rather than to one person."""
+    stage = _stage(req)
+    if stage == "HR":
+        return _role_users(req, "HR") or _role_users(req, "ADMIN", "ADMIN_1", "SUPER_ADMIN")
+    if stage == "DIRECTOR" and not _director_for(req):
+        return _director_standins(req)
+    return []
+
+
+def _stage_employee(req: dict) -> Optional[str]:
+    """The one person who takes the current step (manager or director), if it is a person."""
+    stage = _stage(req)
+    if stage == "MANAGER":
+        return req.get("approverId") or manager_of(req["employeeId"])
+    return _director_for(req) if stage == "DIRECTOR" else None
 
 
 def _can_decide(user: dict, req: dict) -> Optional[str]:
+    """In what capacity this user may decide the current step, or None."""
     me = my_employee_id(user)
-    if not me or req["employeeId"] == me:
-        return None
-    if me in approvers_of(req):
-        return approvers_of(req)[me]
-    if _is_hr(user):
-        return "HR"
+    if me and req["employeeId"] == me:
+        return None  # never yourself
+    stage, approver = _stage(req), _stage_employee(req)
+    if approver and me:
+        if me == approver:
+            return "Reporting manager" if stage == "MANAGER" else "Director"
+        if me == _delegate_of(approver):
+            return f"Delegate of {employee_name(approver)}"
+    if any(u["_id"] == user["_id"] for u in _stage_users(req)):
+        return "HR" if stage == "HR" else f"{'Super Admin' if user.get('role') == 'SUPER_ADMIN' else 'Admin'} (for the director)"
+    if req.get("status") == "PENDING" and _sla_breached(req):
+        role = user.get("role")
+        if (stage == "MANAGER" and ((me and me == manager_of(approver)) or role == "HR")) \
+                or (stage == "HR" and role in HR_ROLES) or (stage == "DIRECTOR" and any(u["_id"] == user["_id"] for u in _director_standins(req))):
+            return "Escalated (SLA passed)"
     return None
+
+
+def _next_stage(req: dict) -> Optional[str]:
+    """The step after the current one, skipping steps whose approver has already approved. None = fully approved."""
+    done = req.get("approvals") or []
+    for stage in STAGES[STAGES.index(_stage(req)) + 1:]:
+        if stage == "HR" and any(a.get("role") == "HR" for a in done):
+            continue
+        if stage == "DIRECTOR":
+            director = _director_for(req)
+            standins = {my_employee_id(u) for u in _director_standins(req)} - {None}
+            if any((a.get("byId") == director) if director else (a.get("byId") in standins) for a in done):
+                continue
+        return stage
+    return None
+
+
+def _start_stage(req: dict, stage: str) -> None:
+    req.update({"stage": stage, "stageSince": now_iso(), "approverId": None})
+    req["approverId"] = _stage_employee(req)
+
+
+def _stage_approver_name(req: dict) -> str:
+    stage = _stage(req)
+    if stage == "HR":
+        return "HR"
+    if stage == "DIRECTOR" and not _stage_employee(req):
+        return "Super Admin" if _role_users(req, "SUPER_ADMIN") else "Admin"
+    return employee_name(_stage_employee(req)) or "HR"
+
+
+def _steps(req: dict) -> list:
+    """Progress for the UI: [{stage, label, state: DONE | CURRENT | NEXT | SKIPPED | REJECTED, by}]."""
+    if not req.get("stage") and req.get("status") != "PENDING":
+        return []  # decided before the three-step flow existed
+    done = {a["stage"]: a for a in req.get("approvals") or []}
+    current, status, out = _stage(req), req.get("status"), []
+    for stage in STAGES:
+        if stage in done:
+            state = "DONE"
+        elif status == "REJECTED" and stage == current:
+            state = "REJECTED"
+        elif status == "PENDING" and stage == current:
+            state = "CURRENT"
+        elif status == "APPROVED" or STAGES.index(stage) < STAGES.index(current):
+            state = "SKIPPED"
+        else:
+            state = "NEXT"
+        out.append({"stage": stage, "label": STAGE_LABEL[stage], "state": state, "by": (done.get(stage) or {}).get("by")})
+    return out
 
 
 def _view(req: dict, user: dict) -> dict:
     out = dict(req)
     out["leaveTypeName"] = _type(req.get("leaveType"))["name"]
-    out["approverName"] = employee_name(req.get("approverId")) or ("HR" if not req.get("approverId") else "")
+    if req.get("status") == "PENDING":
+        out["approverName"] = _stage_approver_name(req)
+    else:
+        out["approverName"] = employee_name(req.get("approverId")) or ("HR" if not req.get("approverId") else "")
+    out["steps"] = _steps(req)
     out["escalated"] = req.get("status") == "PENDING" and _sla_breached(req)
     out["canDecide"] = req.get("status") == "PENDING" and bool(_can_decide(user, req))
     mine = req["employeeId"] == my_employee_id(user)
@@ -468,8 +565,39 @@ async def team_calendar(month: Optional[str] = None, user: dict = Depends(requir
 
 # ------------------------------------------------------------------ applying
 
-def _approver_for(emp_id: str) -> Optional[str]:
-    return manager_of(emp_id)
+def _person(emp_id: Optional[str]) -> Optional[dict]:
+    emp = db_store.employees.get(emp_id or "")
+    if not emp:
+        return None
+    login = db_store.users.get(emp.get("userId") or "") or {}
+    return {"userId": login.get("_id"), "name": employee_name(emp_id), "email": login.get("email") or contact_email(emp)}
+
+
+def _stage_people(req: dict) -> list:
+    """Everyone to alert about the current step: the approver and their delegate, or the HR / stand-in logins."""
+    approver = _stage_employee(req)
+    if approver:
+        delegate = _delegate_of(approver)
+        return [p for p in (_person(approver), _person(delegate if delegate != req["employeeId"] else None)) if p]
+    return [{"userId": u["_id"], "name": actor_name(u), "email": u.get("email")} for u in _stage_users(req)]
+
+
+async def _alert(people: list, req: dict, title: str, message: str, closing: str = "Open the HRMS to approve or reject it.") -> None:
+    """In-app notification + e-mail about a leave request. A mail problem never blocks the leave itself."""
+    for user_id in dict.fromkeys(p["userId"] for p in people if p.get("userId")):
+        notify_user(user_id, title, message, "LEAVE")
+    half = f" ({req.get('halfDaySession') or 'half day'})" if req.get("isHalfDay") else ""
+    rows = [
+        ("Employee", f"{req['employeeName']} ({req.get('employeeCode') or '-'})"), ("Department", req.get("department")),
+        ("Leave type", _type(req["leaveType"])["name"]), ("From", req["startDate"]), ("To", req["endDate"]),
+        ("Days", f"{req['daysCount']:g}{half}"), ("Loss of pay days", f"{req['lopDays']:g}" if req.get("lopDays") else None),
+        ("Reason", req.get("reason")),
+        ("Approved so far", ", ".join(f"{a['by']} ({STAGE_LABEL[a['stage']]})" for a in req.get("approvals") or []) or None),
+    ]
+    try:
+        await send_notice_mail(people, f"{title}: {req['employeeName']} ({req['startDate']} to {req['endDate']})", message, rows, closing)
+    except Exception as err:  # noqa: BLE001
+        print("[mailer] Leave e-mail failed:", err)
 
 
 @router.post("/leave/apply")
@@ -481,28 +609,21 @@ async def apply_leave(request: Request, user: dict = Depends(require_auth)):
         raise ApiError(403, "You can only apply leave for yourself.")
     emp = _emp(target)
     ev = _evaluate(emp, body, privileged=_is_hr(user) and target != me)
-    approver = _approver_for(emp["_id"])
     leave_id = f"leave_{now_ms()}_{rand_base36(4)}"
     req = {
         "_id": leave_id, "employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "employeeCode": emp.get("employeeCode"),
         "department": emp.get("department"), "leaveType": ev["type"]["code"], "startDate": ev["start"].isoformat(),
         "endDate": ev["end"].isoformat(), "daysCount": ev["days"], "paidDays": ev["paidDays"], "lopDays": ev["lopDays"],
         "isHalfDay": ev["half"], "halfDaySession": ev["session"], "reason": ev["reason"], "status": "PENDING",
-        "approverId": approver, "appliedAt": now_iso(), "appliedBy": actor_name(user),
+        "approvals": [], "appliedAt": now_iso(), "appliedBy": actor_name(user),
         "history": [{"action": "APPLIED", "by": actor_name(user), "at": now_iso()}],
     }
     if target != me:
         req["appliedOnBehalfBy"] = actor_name(user)
+    _start_stage(req, "MANAGER" if manager_of(emp["_id"]) else "HR")
     modules_store.leaveRequests[leave_id] = req
-    if approver:
-        notify_employee(approver, "Leave request to approve",
-                        f"{req['employeeName']} applied for {ev['days']:g} day(s) of {ev['type']['name']} ({req['startDate']} to {req['endDate']}).", "LEAVE")
-        delegate = _delegate_of(approver)
-        if delegate:
-            notify_employee(delegate, "Leave request to approve (as delegate)", f"{req['employeeName']} applied for leave.", "LEAVE")
-    else:
-        notify_roles(("HR",), "Leave request to approve", f"{req['employeeName']} applied for leave (no manager on record).", "LEAVE",
-                     exclude_user_id=emp.get("userId"))
+    await _alert(_stage_people(req), req, "Leave request to approve",
+                 f"{req['employeeName']} applied for {ev['days']:g} day(s) of {ev['type']['name']} ({req['startDate']} to {req['endDate']}).")
     audit(user, "LEAVE_APPLIED", "LEAVE", "LeaveRequest", leave_id, {
         "employeeCode": emp.get("employeeCode"), "leaveType": ev["type"]["code"], "days": ev["days"], "lopDays": ev["lopDays"],
         "startDate": req["startDate"], "endDate": req["endDate"],
@@ -562,7 +683,7 @@ async def decide_leave(leave_id: str, request: Request, user: dict = Depends(req
         raise ApiError(403, "You cannot approve or reject your own leave. It goes to your manager.")
     why = _can_decide(user, req)
     if not why:
-        raise ApiError(403, "Access denied: you are not the approver for this employee's leave.")
+        raise ApiError(403, f"Access denied: this leave is waiting for {_stage_approver_name(req)}.")
     if status == "REJECTED" and not comment:
         raise ApiError(400, "Give a reason for rejecting the leave.")
     if status == "APPROVED" and req.get("paidDays"):
@@ -570,18 +691,23 @@ async def decide_leave(leave_id: str, request: Request, user: dict = Depends(req
         bal = _balance_doc(req["employeeId"])[_type(req["leaveType"])["balanceKey"]]
         if (bal.get("used") or 0) + req["paidDays"] > (bal.get("total") or 0) + 1e-9:
             raise ApiError(409, "Not enough balance left to approve this leave. Ask the employee to re-apply.")
-    # Two-level workflow (Admin > Workflows, Super Admin only): the manager's approval sends it on
-    # to the next-level manager; only that second approval is final.
-    from app.routes.admin import system_settings
-    levels = int(system_settings()["workflows"]["leave"].get("levels") or 1)
-    if status == "APPROVED" and levels >= 2 and int(req.get("level") or 1) < 2 and why != "HR":
-        nxt = manager_of(req.get("approverId") or my_employee_id(user))
-        if nxt and nxt != req["employeeId"]:
-            req.update({"level": 2, "approverId": nxt, "level1ApprovedBy": actor_name(user), "level1ApprovedAt": now_iso()})
-            req.setdefault("history", []).append({"action": "LEVEL1_APPROVED", "by": actor_name(user), "as": why, "at": now_iso(), "comment": comment})
-            notify_employee(nxt, "Leave to approve (level 2)", f"{req['employeeName']}: {req['startDate']} to {req['endDate']}, approved by {actor_name(user)} at level 1.", "LEAVE")
-            audit(user, "LEAVE_LEVEL1_APPROVED", "LEAVE", "LeaveRequest", leave_id, {"nextApprover": employee_name(nxt)})
+    if status == "APPROVED":
+        stage = _stage(req)
+        req.setdefault("stage", stage)
+        req.setdefault("approvals", []).append({"stage": stage, "by": actor_name(user), "byId": my_employee_id(user), "role": user.get("role"),
+                                                "as": why, "at": now_iso(), "comment": comment})
+        nxt = _next_stage(req)
+        if nxt:
+            _start_stage(req, nxt)
+            req.setdefault("history", []).append({"action": f"{stage}_APPROVED", "by": actor_name(user), "as": why, "at": now_iso(), "comment": comment})
+            await _alert(_stage_people(req), req, f"Leave request to approve ({STAGE_LABEL[nxt]})",
+                         f"{req['employeeName']}: {req['startDate']} to {req['endDate']}, approved by {actor_name(user)} ({STAGE_LABEL[stage]}). It now needs your approval.")
+            notify_employee(req["employeeId"], "Leave approval in progress",
+                            f"{actor_name(user)} approved your leave from {req['startDate']} to {req['endDate']}. Now waiting for {_stage_approver_name(req)}.", "LEAVE")
+            audit(user, "LEAVE_STAGE_APPROVED", "LEAVE", "LeaveRequest", leave_id, {
+                "employeeCode": req.get("employeeCode"), "stage": stage, "nextStage": nxt, "as": why, "comment": comment})
             return {"success": True, "leave": _view(req, user)}
+    req.setdefault("stage", _stage(req))
     req.update({"status": status, "reviewedBy": actor_name(user), "reviewedById": my_employee_id(user), "reviewedAt": now_iso(),
                 "reviewerCapacity": why, "reviewComment": comment or None})
     if status == "REJECTED":
@@ -616,10 +742,11 @@ async def _cancel(req: dict, user: dict, comment: str) -> dict:
             cancel_payroll_inputs(f"{req['_id']}:{month}")
     req.update({"status": "CANCELLED", "cancelledAt": now_iso(), "cancelledBy": actor_name(user)})
     req.setdefault("history", []).append({"action": "CANCELLED", "by": actor_name(user), "at": now_iso(), "comment": comment})
-    approver = req.get("approverId")
-    if approver:
-        notify_employee(approver, "Leave cancelled",
-                        f"{req['employeeName']} cancelled their {'approved' if was == 'APPROVED' else 'pending'} leave from {req['startDate']} to {req['endDate']}.", "LEAVE")
+    # The manager always hears about it, and so does the director if it had reached them
+    people = [p for p in (_person(manager_of(req["employeeId"])), _person(req.get("approverId"))) if p]
+    await _alert(people, req, "Leave cancelled",
+                 f"{'Approved' if was == 'APPROVED' else 'Pending'} leave of {req['employeeName']} from {req['startDate']} to {req['endDate']} was cancelled by {actor_name(user)}.",
+                 "No action is needed.")
     audit(user, "LEAVE_CANCELLED", "LEAVE", "LeaveRequest", req["_id"], {"previousStatus": was, "balanceRestored": was == "APPROVED"})
     return {"success": True, "leave": _view(req, user)}
 
@@ -652,12 +779,13 @@ async def edit_leave(leave_id: str, request: Request, user: dict = Depends(requi
     req.update({"leaveType": ev["type"]["code"], "startDate": ev["start"].isoformat(), "endDate": ev["end"].isoformat(),
                 "daysCount": ev["days"], "paidDays": ev["paidDays"], "lopDays": ev["lopDays"], "isHalfDay": ev["half"],
                 "halfDaySession": ev["session"], "reason": ev["reason"], "status": "PENDING", "appliedAt": now_iso(),
-                "reviewedBy": None, "reviewedAt": None})
+                "reviewedBy": None, "reviewedAt": None, "approvals": []})
+    req.pop("level", None)
+    _start_stage(req, "MANAGER" if manager_of(req["employeeId"]) else "HR")  # changed leave is approved afresh from the first step
     req.setdefault("history", []).append({"action": "CHANGED" + ("_AFTER_APPROVAL" if was == "APPROVED" else ""), "by": actor_name(user),
                                           "at": now_iso(), "from": old})
-    if req.get("approverId"):
-        notify_employee(req["approverId"], "Leave changed - approval needed again" if was == "APPROVED" else "Leave request changed",
-                        f"{req['employeeName']} changed their leave to {req['startDate']} - {req['endDate']}.", "LEAVE")
+    await _alert(_stage_people(req), req, "Leave changed - approval needed again" if was == "APPROVED" else "Leave request changed",
+                 f"{req['employeeName']} changed their leave to {req['startDate']} - {req['endDate']} (earlier: {old['startDate']} to {old['endDate']}).")
     audit(user, "LEAVE_CHANGED", "LEAVE", "LeaveRequest", leave_id, {
         "previousStatus": was, "changes": [{"field": k, "oldValue": v, "newValue": req.get(k)} for k, v in old.items() if v != req.get(k)],
     })
@@ -665,6 +793,15 @@ async def edit_leave(leave_id: str, request: Request, user: dict = Depends(requi
 
 
 # ------------------------------------------------------------------ delegation
+
+def approves_leave(user: dict) -> bool:
+    """Whether this person has leave to approve, and so a use for a delegate. An EMPLOYEE login can
+    still have reportees or be the director."""
+    if user.get("role") != "EMPLOYEE":
+        return True
+    me = my_employee_id(user)
+    return bool(me) and (me == director_id() or any(manager_of(emp_id) == me for emp_id in db_store.employees))
+
 
 @router.put("/leave/delegate")
 async def set_delegate(request: Request, user: dict = Depends(require_auth)):
@@ -693,25 +830,32 @@ async def set_delegate(request: Request, user: dict = Depends(require_auth)):
 @router.get("/leave/delegate")
 async def get_delegate(user: dict = Depends(require_auth)):
     me = my_employee_id(user)
-    return {"delegate": (db_store.employees.get(me or "") or {}).get("leaveDelegate")}
+    return {"delegate": (db_store.employees.get(me or "") or {}).get("leaveDelegate"), "canDelegate": approves_leave(user)}
 
 
 # ------------------------------------------------------------------ HR: types, adjustments, year end
 
 @router.post("/leave/types")
 @router.put("/leave/types/{type_id}")
-async def save_leave_type(request: Request, type_id: Optional[str] = None, user: dict = Depends(require_role(*HR_ROLES))):
+async def save_leave_type(request: Request, type_id: Optional[str] = None, user: dict = Depends(require_role(*CONFIG_ROLES))):
+    """updateBalances=true also adds the change in yearly days to the balances people already have;
+    otherwise the new figure applies to new employees and from the next year-end."""
     ensure_defaults()
     b = await read_body(request)
     existing = modules_store.leaveTypes.get(type_id) if type_id else None
     if type_id and not existing:
         raise ApiError(404, "Leave type not found.")
-    code = js_str(b.get("code") or (existing or {}).get("code") or "").strip().upper()
-    name = js_str(b.get("name") or "").strip()
+    code = existing["code"] if existing else js_str(b.get("code") or "").strip().upper()  # requests refer to the code, so it never changes
+    name = js_str(b.get("name") or (existing or {}).get("name") or "").strip()
     if not code or not name:
         raise ApiError(400, "Code and name are required.")
-    if not existing and any(t["code"] == code for t in modules_store.leaveTypes.values()):
-        raise ApiError(409, f"Leave type {code} already exists.")
+    if not existing:
+        if not CODE_RE.match(code):
+            raise ApiError(400, "The code must be 1 to 10 letters or numbers and start with a letter.")
+        default_key = next((d[2] for d in DEFAULT_TYPES if d[0] == code), None)
+        key = default_key or code.lower()
+        if code in LEGACY_CODES or any(t["code"] == code or t["balanceKey"] == key for t in modules_store.leaveTypes.values()):
+            raise ApiError(409, f"Leave type {LEGACY_CODES.get(code, code)} already exists. Choose another code.")
 
     def num(key, default=0, lo=0, hi=400):
         v = b.get(key, (existing or {}).get(key, default))
@@ -730,7 +874,7 @@ async def save_leave_type(request: Request, type_id: Optional[str] = None, user:
     excess = (b.get("excessPolicy") or (existing or {}).get("excessPolicy") or "BLOCK").upper()
     doc = {
         "_id": type_id or f"lt_{code}", "code": code, "name": name,
-        "balanceKey": (existing or {}).get("balanceKey") or code.lower(),
+        "balanceKey": existing["balanceKey"] if existing else key,
         "annualEntitlement": num("annualEntitlement"), "carryForwardMax": num("carryForwardMax"),
         "encashable": bool(b.get("encashable", (existing or {}).get("encashable", False))), "encashMax": num("encashMax"),
         "allowHalfDay": bool(b.get("allowHalfDay", (existing or {}).get("allowHalfDay", True))),
@@ -739,14 +883,59 @@ async def save_leave_type(request: Request, type_id: Optional[str] = None, user:
         "excessPolicy": "LOP" if excess in ("LOP", "ALLOW") else "BLOCK", "paid": bool(b.get("paid", (existing or {}).get("paid", True))),
         "active": bool(b.get("active", (existing or {}).get("active", True))),
     }
+    if code in PROTECTED_CODES:
+        doc.update({"annualEntitlement": 0, "paid": code != "LOP"})
+        if code == "LOP":
+            doc.update({"active": True, "excessPolicy": existing.get("excessPolicy") or "ALLOW"})
     changes = [{"field": k, "oldValue": (existing or {}).get(k), "newValue": v} for k, v in doc.items() if (existing or {}).get(k) != v]
+    diff = doc["annualEntitlement"] - ((existing or {}).get("annualEntitlement") or 0)
+    updated = 0
+    if existing and diff:
+        for emp_id in db_store.employees:
+            bal = _balance_doc(emp_id)[doc["balanceKey"]]  # fixed at the old figure before the type changes
+            if b.get("updateBalances"):
+                # never below what is already used or waiting for approval
+                floor = (bal.get("used") or 0) + _pending_days(emp_id, doc["balanceKey"])
+                new_total = max((bal.get("total") or 0) + diff, min(floor, bal.get("total") or 0))
+                if new_total != bal.get("total"):
+                    bal["total"] = round(new_total, 2)
+                    updated += 1
     modules_store.leaveTypes[doc["_id"]] = doc
-    audit(user, "LEAVE_TYPE_UPDATED" if existing else "LEAVE_TYPE_CREATED", "LEAVE", "LeaveType", doc["_id"], {"code": code, "changes": changes})
-    return {"success": True, "type": doc}
+    if not existing:
+        removed = _settings().get("removedTypes") or []
+        _settings()["removedTypes"] = [c for c in removed if c != code]
+    audit(user, "LEAVE_TYPE_UPDATED" if existing else "LEAVE_TYPE_CREATED", "LEAVE", "LeaveType", doc["_id"], {"code": code, "changes": changes, "balancesUpdated": updated})
+    return {"success": True, "type": doc, "balancesUpdated": updated}
+
+
+@router.delete("/leave/types/{type_id}")
+async def delete_leave_type(type_id: str, user: dict = Depends(require_role(*CONFIG_ROLES))):
+    """Removes a type nobody has used. One with history is switched off instead, so old requests stay readable."""
+    ensure_defaults()
+    t = modules_store.leaveTypes.get(type_id)
+    if not t:
+        raise ApiError(404, "Leave type not found.")
+    if t["code"] in PROTECTED_CODES:
+        raise ApiError(400, f"{t['name']} is needed by payroll and attendance and cannot be deleted.")
+    key = t["balanceKey"]
+    used = (any(_type(r.get("leaveType"))["_id"] == type_id for r in modules_store.leaveRequests.values())
+            or any(a.get("leaveType") == t["code"] for a in modules_store.leaveAdjustments.values())
+            or any((b.get(key) or {}).get("used") for b in modules_store.leaveBalances.values()))
+    if used:
+        t["active"] = False
+    else:
+        if any(d[0] == t["code"] for d in DEFAULT_TYPES):  # noted first, or ensure_defaults would add it again
+            s = _settings()
+            s["removedTypes"] = sorted({*(s.get("removedTypes") or []), t["code"]})
+        del modules_store.leaveTypes[type_id]
+        for b in modules_store.leaveBalances.values():
+            b.pop(key, None)
+    audit(user, "LEAVE_TYPE_DEACTIVATED" if used else "LEAVE_TYPE_DELETED", "LEAVE", "LeaveType", type_id, {"code": t["code"], "name": t["name"]})
+    return {"success": True, "deleted": not used}
 
 
 @router.put("/leave/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def save_settings(request: Request, user: dict = Depends(require_role(*CONFIG_ROLES))):
     b = await read_body(request)
     s = _settings()
     old = dict(s)
@@ -756,14 +945,17 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*HR_
         except (TypeError, ValueError):
             raise ApiError(400, "SLA days must be a whole number.")
     if "weekendDays" in b:
-        s["weekendDays"] = sorted({int(d) for d in b["weekendDays"] if str(d).isdigit() and 0 <= int(d) <= 6})
+        days = sorted({int(d) for d in b["weekendDays"] or [] if str(d).isdigit() and 0 <= int(d) <= 6})
+        if not 1 <= len(days) <= 6:
+            raise ApiError(400, "Choose at least one weekly off and one working day.")
+        s["weekendDays"] = days
     audit(user, "LEAVE_SETTINGS_UPDATED", "LEAVE", "LeaveSettings", "settings",
           {"changes": [{"field": k, "oldValue": old.get(k), "newValue": s.get(k)} for k in ("slaDays", "weekendDays") if old.get(k) != s.get(k)]})
     return {"success": True, "settings": s}
 
 
 @router.post("/leave/balance/{employee_id}/adjust")
-async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(*CONFIG_ROLES))):
     if employee_id == my_employee_id(user):
         raise ApiError(403, "You cannot adjust your own leave balance. Another HR user must do it.")
     emp = _emp(employee_id)
@@ -814,7 +1006,7 @@ def _daily_basic(emp: dict) -> float:
 
 
 @router.post("/leave/year-end")
-async def year_end(request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def year_end(request: Request, user: dict = Depends(require_role(*CONFIG_ROLES))):
     """Carry forward (up to each type's limit), encash (up to the limit, paid through payroll) and
     lapse the rest; then reset entitlements for the new year. dryRun=true only previews."""
     b = await read_body(request)

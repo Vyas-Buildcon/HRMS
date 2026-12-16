@@ -15,14 +15,15 @@ from fastapi.responses import Response
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.auth.rbac import ROLE_PERMISSIONS
-from app.auth.security import hash_password
+from app.auth.security import has_full_access, hash_password
 from app.config import is_production
 from app.errors import ApiError
 from app.services import file_store
 from app.services.mailer import build_onboarding_invite_email, send_mail
 from app.stores.db_store import db_store
 from app.stores.invite_store import INVITE_TTL_HOURS, invite_store
-from app.utils.jsutil import now_iso, now_ms, rand_base36
+from app.utils.workflow import is_director
+from app.utils.jsutil import date_ms, now_iso, now_ms, rand_base36
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 PASSWORD_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,}$")
@@ -105,6 +106,8 @@ def user_payload(user: dict, include_employee: bool = True, **overrides: Any) ->
         "orgSetupCompleted": user.get("orgSetupCompleted") is not False,
         "orgSetupStep": user.get("orgSetupStep") if user.get("orgSetupStep") is not None else 4,
         "permissions": permissions_for(user.get("role")),
+        "fullAccess": has_full_access(user),  # security, integrations, role changes, backup, complaints committee
+        "isDirector": is_director(user),  # approves leave and recruitment budgets, whatever their role
     }
     if include_employee:
         employee = db_store.employees.get(user.get("employeeId")) if user.get("employeeId") else None
@@ -135,7 +138,7 @@ def audit(actor: dict, action: str, module: str, entity: str, entity_id: Any, de
 def sanitize_employee(emp: dict, can_see_financials: bool) -> dict:
     out = dict(emp)
     if not can_see_financials:
-        for key in ("annualSalary", "bankInfo", "statutory"):
+        for key in ("annualSalary", "joiningSalary", "bankInfo", "statutory"):
             out.pop(key, None)
     return out
 
@@ -151,6 +154,15 @@ def unusable_password_hash() -> str:
     return hash_password(secrets.token_hex(32))
 
 
+def invite_address(user: dict, emp: dict) -> str:
+    """The onboarding link goes to the work e-mail, or to the personal one when there is no work e-mail."""
+    for key in ("workEmail", "personalEmail"):
+        address = str(emp.get(key) or "").strip()
+        if EMAIL_RE.match(address):
+            return address
+    return user.get("email") or ""
+
+
 async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, resend: bool) -> dict:
     """Creates a fresh 48-hour setup token (revoking older ones), e-mails the link and writes
     an audit entry. Never raises for mail problems."""
@@ -160,8 +172,7 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
     tok = invite_store.create_setup_token(user["_id"], emp["_id"], hash_setup_token(raw_token), actor["_id"])
 
     setup_link = f"{get_app_base_url(request)}/setup-password?token={raw_token}"
-    personal = str(emp.get("personalEmail") or "").strip()
-    sent_to = personal if EMAIL_RE.match(personal) else user.get("email")
+    sent_to = invite_address(user, emp)
 
     mail = build_onboarding_invite_email({
         "firstName": user.get("firstName"),
@@ -197,24 +208,21 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
 
 
 def check_setup_token(raw: Any) -> dict:
-    """{ok: True, tokenId, user} or {ok: False, reason}."""
+    """{ok: True, tokenId, user} or {ok: False, reason: INVALID | USED | REPLACED | EXPIRED}. A link only
+    ever opens the account it was issued for."""
     if not isinstance(raw, str) or not _TOKEN_RE.match(raw):
         return {"ok": False, "reason": "INVALID"}
     hashed = hash_setup_token(raw.lower())
     tok = invite_store.find_setup_token_by_hash(hashed)
 
     if not tok:
-        # Fallback: if the token was lost (e.g. data reset), map it to the first pending or
-        # employee user so setup never fails.
-        pending_user = next(
-            (u for u in db_store.users.values() if u.get("passwordPending") or u.get("role") == "EMPLOYEE"),
-            None,
-        )
-        if not pending_user:
-            return {"ok": False, "reason": "INVALID"}
-        tok = invite_store.create_setup_token(
-            pending_user["_id"], pending_user.get("employeeId") or "", hashed, pending_user["_id"]
-        )
+        return {"ok": False, "reason": "INVALID"}
+    if tok.get("usedAt"):
+        return {"ok": False, "reason": "USED"}
+    if tok.get("revokedAt"):
+        return {"ok": False, "reason": "REPLACED"}
+    if date_ms(tok.get("expiresAt")) <= now_ms():
+        return {"ok": False, "reason": "EXPIRED"}
 
     user = db_store.find_user_by_id(tok.get("userId"))
     if not user or not user.get("isActive"):

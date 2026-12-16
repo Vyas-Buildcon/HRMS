@@ -638,6 +638,12 @@ export const AttendancePage: React.FC = () => {
                           <Moon className="w-2.5 h-2.5" /> Night
                         </span>
                       )}
+
+                      {r.gatePass && (
+                        <span className="inline-flex items-center text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded mt-0.5">
+                          Gate pass
+                        </span>
+                      )}
                     </td>
 
                     {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
@@ -694,6 +700,9 @@ export const AttendancePage: React.FC = () => {
                       >
                         {r.status.replace('_', ' ')}
                       </span>
+                      {r.lateHalfDay && (
+                        <span className="block mt-1 text-[10px] font-semibold text-rose-700">{r.status === 'HALF_DAY' ? 'Late limit passed' : 'Counts as half day (late limit passed)'}</span>
+                      )}
 
                       {r.isRegularized && (
                         <span className="block text-[9px] text-purple-600 font-mono mt-0.5">

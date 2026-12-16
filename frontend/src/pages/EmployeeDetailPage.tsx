@@ -23,6 +23,7 @@ import {
   Phone,
   Mail,
   MapPin,
+  Calendar,
   Shield,
   CheckCircle2,
   AlertCircle,
@@ -41,6 +42,7 @@ interface EmployeeDetailPageProps {
 
 export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employeeId, onBack }) => {
   const { user } = useAuth();
+  const backLabel = user?.role === 'EMPLOYEE' ? 'Back to Dashboard' : 'Back to Directory';
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [empDocs, setEmpDocs] = useState<DocumentItem[]>([]);
   const [empLifecycle, setEmpLifecycle] = useState<LifecycleEvent[]>([]);
@@ -66,6 +68,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
   const [bankForm, setBankForm] = useState<typeof emptyBank | null>(null);
   const [bankErrors, setBankErrors] = useState<string[]>([]);
   const [bankBusy, setBankBusy] = useState(false);
+  const [editNotice, setEditNotice] = useState('');
   const [bankMessage, setBankMessage] = useState<string | null>(null);
   const [rejectComment, setRejectComment] = useState('');
   const [showReject, setShowReject] = useState(false);
@@ -144,6 +147,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     if (!employee) return;
     setEditErrors([]);
     setEditFormData({
+      workEmail: employee.workEmail,
       personalEmail: employee.personalEmail,
       phone: employee.phone,
       alternatePhone: employee.alternatePhone,
@@ -260,14 +264,22 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     for (const k of selfKeys) payload[k] = (editFormData as any)[k];
     if (access.canEditMaster) {
       for (const k of masterKeys) payload[k] = (editFormData as any)[k];
+      payload.workEmail = editFormData.workEmail ?? ''; // HR may also clear an email
+      payload.personalEmail = editFormData.personalEmail ?? '';
       // Unchanged masked / empty identifiers are not sent
       if (!payload.panNumber || payload.panNumber === employee.statutory?.panNumber) delete payload.panNumber;
       if (!payload.aadhaarNumber || payload.aadhaarNumber === employee.statutory?.aadhaarNumber) delete payload.aadhaarNumber;
       if (!access.canEditSalary) delete payload.annualSalary; // salary is changed by payroll roles only
     }
     try {
-      await employeeService.updateEmployee(employee._id, payload);
+      const res = await employeeService.updateEmployee(employee._id, payload);
       setIsEditOpen(false);
+      setEditNotice(
+        [
+          res.loginEmail && `${employee.firstName} now signs in with ${res.loginEmail}.`,
+          res.invite && `A new onboarding link was sent to ${res.invite.sentTo}.`,
+        ].filter(Boolean).join(' ')
+      );
       await fetchEmployeeDetail();
     } catch (err: any) {
       setEditErrors(apiErrorMessages(err, 'Error updating employee record'));
@@ -293,7 +305,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
           onClick={onBack}
           className="mt-3 text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
         >
-          ← Return to Directory
+          ← {backLabel}
         </button>
       </div>
     );
@@ -326,7 +338,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
           className="flex items-center gap-2 text-xs font-semibold text-slate-500 hover:text-slate-900 mb-4 transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Directory</span>
+          <span>{backLabel}</span>
         </button>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -350,10 +362,11 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
               <p className="text-xs font-medium text-slate-600 mt-1">
                 {employee.designation} · {employee.department}
               </p>
+              {editNotice && <p role="status" className="mt-2 text-xs font-semibold text-emerald-700">{editNotice}</p>}
               <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-slate-500">
                 <span className="flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-slate-400" />
-                  {employee.workEmail}
+                  {employee.workEmail || employee.personalEmail || 'Email pending'}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -362,6 +375,10 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                 <span className="flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-slate-400" />
                   {employee.location}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  Date of Joining: {employee.joiningDate || 'Not provided'}
                 </span>
               </div>
             </div>
@@ -418,12 +435,16 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                 <p className="text-xs font-bold text-slate-900 mt-1">{employee.gender}</p>
               </div>
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Marital Status</span>
+                <p className="text-xs font-bold text-slate-900 mt-1">{employee.maritalStatus || notProvided}</p>
+              </div>
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Blood Group</span>
                 <p className="text-xs font-bold text-slate-900 mt-1 font-mono">{employee.bloodGroup}</p>
               </div>
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Personal Email</span>
-                <p className="text-xs font-bold text-slate-900 mt-1">{employee.personalEmail}</p>
+                <p className="text-xs font-bold text-slate-900 mt-1">{employee.personalEmail || notProvided}</p>
               </div>
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Primary Contact</span>
@@ -496,6 +517,44 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                 <p className="text-xs font-bold text-slate-900 mt-0.5 font-mono">
                   {employee.emergencyContact?.phone || notProvided}
                 </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-6">
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+              Work Experience & Education
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Work Experience</span>
+                {employee.workExperience?.length ? (
+                  employee.workExperience.map((x) => (
+                    <div key={x.id}>
+                      <p className="text-xs font-bold text-slate-900">{x.designation}, {x.company}</p>
+                      <p className="text-[11px] text-slate-500 font-mono">{x.fromDate} to {x.toDate}</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs font-medium text-slate-800">
+                    {employee.workExperience ? 'No previous experience' : notProvided}
+                  </p>
+                )}
+              </div>
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                <span className="text-[10px] uppercase font-bold text-slate-400">Education</span>
+                {employee.education?.length ? (
+                  employee.education.map((x) => (
+                    <div key={x.id}>
+                      <p className="text-xs font-bold text-slate-900">{[x.level, x.course].filter(Boolean).join(' · ')}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {[x.institution, x.yearOfPassing, x.score].filter(Boolean).join(' · ')}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs font-medium text-slate-800">{notProvided}</p>
+                )}
               </div>
             </div>
           </div>
@@ -1021,6 +1080,19 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                   />
                 </div>
               </div>
+
+              {access.canEditMaster && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Work Email (optional)</label>
+                  <input
+                    type="email"
+                    value={editFormData.workEmail || ''}
+                    onChange={(e) => setEditFormData({ ...editFormData, workEmail: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">They sign in with the work email, or with the personal email if there is no work email.</p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700">Personal Email</label>

@@ -21,7 +21,7 @@ from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, num, rand_int, s,
 
 router = APIRouter()
 
-ONBOARDING_TOTAL_STEPS = 8
+ONBOARDING_TOTAL_STEPS = 9
 
 ONBOARDING_STEP_KEYS = {
     1: "core",
@@ -30,9 +30,10 @@ ONBOARDING_STEP_KEYS = {
     5: "pfEsi",
     6: "incomeTax",
     7: "insuranceNominee",
+    8: "experienceEducation",
 }
 
-ONBOARDING_REQUIRED_KEYS = ["core", "emergencyDetails", "banking", "pfEsi", "incomeTax", "insuranceNominee"]
+ONBOARDING_REQUIRED_KEYS = ["core", "emergencyDetails", "banking", "pfEsi", "incomeTax", "insuranceNominee", "experienceEducation"]
 
 # Onboarding document categories -> Document Management categories
 ONBOARDING_DOC_CATEGORY_MAP = {
@@ -52,6 +53,7 @@ ALL_ONBOARDING_SECTIONS = [
     "pfEsi",
     "incomeTax",
     "insuranceNominee",
+    "experienceEducation",
     "documents",
 ]
 
@@ -63,7 +65,8 @@ ONBOARDING_SECTION_LABELS = {
     "pfEsi": "5. Provident Fund (PF)",
     "incomeTax": "6. Income Tax Declaration",
     "insuranceNominee": "7. Insurance and Nominee",
-    "documents": "8. Documents Upload",
+    "experienceEducation": "8. Work Experience and Education",
+    "documents": "9. Documents Upload",
 }
 
 
@@ -128,7 +131,7 @@ def ensure_onboarding_submission(user: dict, emp: Optional[dict] = None) -> dict
             "employeeName": f"{user.get('firstName')} {user.get('lastName')}",
             "department": emp.get("department") if emp.get("department") is not None else "",
             "designation": emp.get("designation") if emp.get("designation") is not None else "",
-            "workEmail": user.get("email"),
+            "workEmail": (emp.get("workEmail") or "") if emp else user.get("email"),
             "personalEmail": emp.get("personalEmail") if emp.get("personalEmail") is not None else "",
             "phone": emp.get("phone") if emp.get("phone") is not None else "",
             "currentStep": 1,
@@ -206,7 +209,8 @@ async def onboarding_me(user: dict = Depends(require_auth)):
             {"id": 5, "title": "PF / ESI", "completed": current_step > 5},
             {"id": 6, "title": "Income Tax Declaration", "completed": current_step > 6},
             {"id": 7, "title": "Insurance and Nominee", "completed": current_step > 7},
-            {"id": 8, "title": "Documents Upload", "completed": user.get("onboardingCompleted")},
+            {"id": 8, "title": "Work Experience and Education", "completed": current_step > 8},
+            {"id": 9, "title": "Documents Upload", "completed": user.get("onboardingCompleted")},
         ],
     }
     for key in ("employee", "submissionStatus", "rejectionRemarks"):
@@ -233,6 +237,13 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
     next_step = min(ONBOARDING_TOTAL_STEPS, max(user.get("onboardingStep") or 0, step + 1))
     patch: dict = {"currentStep": next_step, "totalSteps": ONBOARDING_TOTAL_STEPS}
 
+    statutory = None
+    if step == 6 and emp and isinstance(data, dict):
+        from app.routes.employees import identity_numbers  # avoids a circular import
+        if sub.get("status") == "VERIFIED":
+            raise ApiError(403, "HR has already verified these details. Ask HR to change your PAN or Aadhaar.")
+        statutory = identity_numbers(emp, data)  # rejects invalid or duplicate numbers before anything is saved
+
     if key and isinstance(data, (dict, list)):
         patch["sectionsData"] = {**(sub.get("sectionsData") or {}), key: data}
 
@@ -243,6 +254,7 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
                     "lastName": data.get("lastName"),
                     "dob": data.get("dob"),
                     "gender": data.get("gender"),
+                    "maritalStatus": data.get("maritalStatus"),
                     "phone": data.get("phone"),
                     "alternatePhone": data.get("alternatePhone") or None,
                     "personalEmail": data.get("personalEmail"),
@@ -260,6 +272,13 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
                         "phone": data.get("phone"),
                     }.items() if v is not None},
                 })
+            if step == 6 and statutory:
+                db_store.update_employee(emp["_id"], {"statutory": statutory})  # payroll reads the PAN from here
+            if step == 8:
+                db_store.update_employee(emp["_id"], {
+                    "workExperience": data.get("workExperience"),
+                    "education": data.get("education"),
+                })
 
     db_store.update_onboarding_submission(sub["_id"], patch)
     db_store.update_user(user["_id"], {"onboardingStep": next_step})
@@ -273,6 +292,9 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
 
     sections = sub.get("sectionsData") or {}
     missing = [k for k in ONBOARDING_REQUIRED_KEYS if not truthy(sections.get(k))]
+    if sub.get("submittedAt"):
+        # First submitted before this section existed: corrections elsewhere must not be blocked by it
+        missing = [k for k in missing if k != "experienceEducation"]
     if missing:
         raise ApiError(400, "Please complete all sections before submitting.", missing=missing)
 
@@ -343,8 +365,6 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         missing.append("firstName")
     if not _trim(last_name):
         missing.append("lastName")
-    if not _trim(work_email):
-        missing.append("workEmail")
     if not _trim(employee_code):
         missing.append("employeeCode")
     if not truthy(joining_date):
@@ -361,9 +381,19 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     if employment_type not in ("INTERN", "FULL_TIME", "CONTRACT", "PART_TIME"):
         raise ApiError(400, "Employee type must be FULL_TIME, INTERN, PART_TIME or CONTRACT.")
 
-    email = js_str(work_email).strip().lower()
-    if db_store.find_user_by_email(email):
-        raise ApiError(409, "An account with this work email already exists.")
+    from app.routes.employees import joining_salary  # avoids a circular import
+    salary_errors: list = []
+    salary = joining_salary(body, salary_errors)
+    if salary_errors:
+        raise ApiError(400, " ".join(salary_errors), errors=salary_errors)
+
+    from app.routes.employees import login_email  # avoids a circular import
+    clean_work = _trim(work_email).lower()
+    clean_personal = _trim(personal_email).lower()
+    email_errors: list = []
+    email = login_email(clean_work, clean_personal, email_errors)  # they sign in with this
+    if email_errors:
+        raise ApiError(400, " ".join(email_errors), errors=email_errors)
 
     code = js_str(employee_code).strip().upper()
     if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
@@ -375,7 +405,6 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         if mgr:
             reporting_manager_name = f"{mgr.get('firstName')} {mgr.get('lastName')} ({mgr.get('designation')})"
 
-    clean_personal = js_str(personal_email).strip().lower() if personal_email else ""
     clean_phone = js_str(phone).strip() if phone else ""
 
     new_user = db_store.create_user({
@@ -401,7 +430,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "dob": "",
         "bloodGroup": "",
         "personalEmail": clean_personal,
-        "workEmail": email,
+        "workEmail": clean_work,
         "phone": clean_phone,
         "department": js_str(department).strip(),
         "designation": js_str(designation).strip(),
@@ -412,7 +441,8 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "status": "PROBATION",
         "shift": js_str(body.get("shift") or "").strip() or "Standard General (09:00 - 18:00)",
         "location": js_str(location).strip(),
-        "annualSalary": num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None,
+        "annualSalary": salary["grossCtc"] if salary else num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None,
+        "joiningSalary": salary,  # Basic + DA / HRA split agreed at joining
         # maker-checker: whoever creates an employee may not approve that employee's payroll
         "createdByUserId": actor["_id"],
         "createdByName": _reviewer_name(actor),
@@ -534,13 +564,20 @@ async def verify_submission(sub_id: str, user: dict = Depends(require_write("sel
 
     if sub.get("employeeId"):
         emp = db_store.get_employee_by_id(sub["employeeId"])
+        if emp and not (emp.get("statutory") or {}).get("panNumber"):
+            # Filled in before onboarding started copying PAN / Aadhaar to the employee record
+            from app.routes.employees import identity_numbers
+            try:
+                db_store.update_employee(emp["_id"], {"statutory": identity_numbers(emp, (sub.get("sectionsData") or {}).get("incomeTax") or {}) or None})
+            except ApiError as err:
+                print("[onboarding] PAN / Aadhaar not copied to the employee record:", err)
         if emp and emp.get("status") == "PROBATION":
             db_store.update_employee(sub["employeeId"], {"status": "ACTIVE"})
 
     _push_notification(
         sub.get("userId"),
         "Onboarding Approved & Verified",
-        "All 8 sections of your onboarding dossier have been approved and verified by HR. Welcome aboard!",
+        f"All {len(ALL_ONBOARDING_SECTIONS)} sections of your onboarding dossier have been approved and verified by HR. Welcome aboard!",
         now,
     )
     audit(user, "ONBOARDING_VERIFIED", "ONBOARDING", "OnboardingSubmission", sub_id, {

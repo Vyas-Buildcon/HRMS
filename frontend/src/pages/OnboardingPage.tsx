@@ -21,19 +21,25 @@ import {
   Dependent,
   DocKey,
   DocsState,
+  EducationRecord,
   EmergencyDetails,
   EmploymentInfo,
+  ExperienceEducationDetails,
   IncomeTaxDetails,
   InsuranceNomineeDetails,
   PfEsiDetails,
+  WorkExperience,
   YesNo,
   emptyBanking,
   emptyCore,
   emptyDocs,
+  emptyEducation,
   emptyEmergency,
+  emptyExperienceEducation,
   emptyIncomeTax,
   emptyInsurance,
   emptyPfEsi,
+  emptyWorkExperience,
 } from '../types/onboardingForm';
 
 interface OnboardingPageProps {
@@ -42,7 +48,7 @@ interface OnboardingPageProps {
 
 type Errors = Record<string, string>;
 
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 9;
 
 const STEPS = [
   { num: 1, title: 'Core Profile' },
@@ -52,7 +58,8 @@ const STEPS = [
   { num: 5, title: 'PF / ESI' },
   { num: 6, title: 'Income Tax' },
   { num: 7, title: 'Insurance' },
-  { num: 8, title: 'Documents' },
+  { num: 8, title: 'Experience' },
+  { num: 9, title: 'Documents' },
 ];
 
 const STEP_KEYS_MAP: Record<number, string> = {
@@ -63,7 +70,8 @@ const STEP_KEYS_MAP: Record<number, string> = {
   5: 'pfEsi',
   6: 'incomeTax',
   7: 'insuranceNominee',
-  8: 'documents',
+  8: 'experienceEducation',
+  9: 'documents',
 };
 
 const EMPLOYMENT_TYPE_LABELS: Record<string, string> = {
@@ -73,9 +81,20 @@ const EMPLOYMENT_TYPE_LABELS: Record<string, string> = {
   PART_TIME: 'Part-time',
 };
 
+const MARITAL_STATUSES = ['Single', 'Married', 'Divorced', 'Widowed', 'Separated', 'Prefer not to say'];
 const EMERGENCY_RELATIONS = ['Spouse', 'Father', 'Mother', 'Brother', 'Sister', 'Son', 'Daughter', 'Friend', 'Other'];
 const DEPENDENT_RELATIONS = ['Spouse', 'Son', 'Daughter', 'Father', 'Mother'];
 const NOMINEE_RELATIONS = ['Spouse', 'Mother', 'Father', 'Brother', 'Sister', 'Son', 'Daughter', 'Other'];
+const CLASS_10 = 'Class 10 (Secondary)';
+const EDUCATION_LEVELS = [
+  'Doctorate',
+  'Postgraduate',
+  'Graduate',
+  'Diploma',
+  'Class 12 (Higher Secondary)',
+  CLASS_10,
+  'Other',
+];
 
 interface DocConfig {
   key: DocKey;
@@ -84,15 +103,20 @@ interface DocConfig {
   multiple?: boolean;
   minFiles?: number;
   optionalForFresher?: boolean;
+  optional?: boolean;
   hint?: string;
 }
 
 const DOC_CONFIG: DocConfig[] = [
   { key: 'aadhaarCard', label: 'Aadhaar Card', category: 'IDENTITY' },
   { key: 'panCard', label: 'PAN Card', category: 'TAX' },
+  { key: 'addressProof', label: 'Current Address Proof', category: 'IDENTITY', hint: 'Rent agreement, electricity (light) bill or similar, showing your current address.' },
   { key: 'cancelledCheque', label: 'Cancelled Cheque or Passbook', category: 'BANKING' },
   { key: 'experienceLetter', label: 'Relieving / Experience Letter (Previous Employer)', category: 'EMPLOYMENT', optionalForFresher: true },
-  { key: 'education', label: 'Highest Educational Degree / Marksheet', category: 'EDUCATION' },
+  { key: 'class10', label: '10th Marksheet / Certificate', category: 'EDUCATION' },
+  { key: 'class12', label: '12th Marksheet / Certificate', category: 'EDUCATION' },
+  { key: 'bachelors', label: "Bachelor's Degree / Marksheet", category: 'EDUCATION' },
+  { key: 'masters', label: "Master's Degree / Marksheet", category: 'EDUCATION', optional: true },
 ];
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -120,7 +144,7 @@ const financialYearStart = (isoDate: string): string => {
 const formatBytes = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-const newId = () => `dep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+const newId = (prefix = 'dep') => `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
 // ---- Small presentational components ---------------------------------------
 
@@ -280,6 +304,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
   const [pfEsi, setPfEsi] = useState<PfEsiDetails>(emptyPfEsi);
   const [incomeTax, setIncomeTax] = useState<IncomeTaxDetails>(emptyIncomeTax);
   const [insurance, setInsurance] = useState<InsuranceNomineeDetails>(emptyInsurance);
+  const [experience, setExperience] = useState<ExperienceEducationDetails>(emptyExperienceEducation);
   const [docs, setDocs] = useState<DocsState>(emptyDocs);
   const [isFresher, setIsFresher] = useState(false);
 
@@ -344,6 +369,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
             ...draft.insuranceNominee,
             nominee: { ...emptyInsurance.nominee, ...(draft.insuranceNominee.nominee || {}) },
           });
+        }
+        if (draft.experienceEducation) {
+          setExperience({ ...emptyExperienceEducation, ...draft.experienceEducation });
+          setIsFresher(draft.experienceEducation.hasExperience === 'NO');
         }
       } catch (err) {
         console.warn('Could not load onboarding draft:', err);
@@ -441,6 +470,58 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
     clearError(`nominee.${field}`);
   };
 
+  const setHasExperience = (value: YesNo) => {
+    setExperience((prev) => ({
+      ...prev,
+      hasExperience: value,
+      workExperience:
+        value === 'YES' && prev.workExperience.length === 0
+          ? [{ id: newId('exp'), ...emptyWorkExperience }]
+          : prev.workExperience,
+    }));
+    // No previous employer means no relieving letter is needed in the Documents step
+    setIsFresher(value === 'NO');
+    clearError('exp.hasExperience');
+  };
+
+  const addExperience = () => {
+    setExperience((prev) => ({
+      ...prev,
+      workExperience: [...prev.workExperience, { id: newId('exp'), ...emptyWorkExperience }],
+    }));
+    clearError('exp.list');
+  };
+
+  const removeExperience = (id: string) =>
+    setExperience((prev) => ({ ...prev, workExperience: prev.workExperience.filter((x) => x.id !== id) }));
+
+  const updateExperience = (id: string, field: keyof WorkExperience, value: string) => {
+    setExperience((prev) => ({
+      ...prev,
+      workExperience: prev.workExperience.map((x) => (x.id === id ? { ...x, [field]: value } : x)),
+    }));
+    clearError(`exp.${id}.${field}`);
+  };
+
+  const addEducation = () => {
+    setExperience((prev) => ({
+      ...prev,
+      education: [...prev.education, { id: newId('edu'), ...emptyEducation }],
+    }));
+    clearError('edu.list');
+  };
+
+  const removeEducation = (id: string) =>
+    setExperience((prev) => ({ ...prev, education: prev.education.filter((x) => x.id !== id) }));
+
+  const updateEducation = (id: string, field: keyof EducationRecord, value: string) => {
+    setExperience((prev) => ({
+      ...prev,
+      education: prev.education.map((x) => (x.id === id ? { ...x, [field]: value } : x)),
+    }));
+    clearError(`edu.${id}.${field}`);
+  };
+
   const toggleSameAddress = (checked: boolean) => {
     setCore((prev) => ({
       ...prev,
@@ -502,6 +583,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         if (!core.dob) e.dob = 'Date of birth is required';
         else if (core.dob > todayStr()) e.dob = 'Date of birth cannot be in the future';
         need('gender', core.gender, 'Please select a gender');
+        need('maritalStatus', core.maritalStatus, 'Please select a marital status');
 
         if (!core.phone.trim()) e.phone = 'Phone number is required';
         else if (!isValidPhone(core.phone)) e.phone = 'Enter a valid phone number (10–15 digits)';
@@ -549,7 +631,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         break;
       }
       case 6: {
-        if (!/^\d{12}$/.test(incomeTax.aadhaarNumber.trim())) e['tax.aadhaarNumber'] = 'Aadhaar number must be exactly 12 digits';
+        if (!/^[2-9]\d{11}$/.test(incomeTax.aadhaarNumber.trim())) e['tax.aadhaarNumber'] = 'Aadhaar number must be 12 digits and cannot start with 0 or 1';
         const pan = incomeTax.panNumber.trim().toUpperCase();
         if (!pan) e['tax.panNumber'] = 'PAN card number is required';
         else if (!PAN_RE.test(pan)) e['tax.panNumber'] = 'Invalid PAN format. 4th character must be "P" (e.g. ABCP1234F)';
@@ -585,8 +667,38 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         break;
       }
       case 8: {
+        if (!experience.hasExperience) e['exp.hasExperience'] = 'Please choose Yes or No';
+        if (experience.hasExperience === 'YES') {
+          if (experience.workExperience.length === 0) {
+            e['exp.list'] = 'Add at least one employer, or choose "No" above';
+          }
+          experience.workExperience.forEach((x) => {
+            need(`exp.${x.id}.company`, x.company, 'Company name is required');
+            need(`exp.${x.id}.designation`, x.designation, 'Designation is required');
+            if (!x.fromDate) e[`exp.${x.id}.fromDate`] = 'From date is required';
+            else if (x.fromDate > todayStr()) e[`exp.${x.id}.fromDate`] = 'Date cannot be in the future';
+            if (!x.toDate) e[`exp.${x.id}.toDate`] = 'To date is required';
+            else if (x.fromDate && x.toDate < x.fromDate) {
+              e[`exp.${x.id}.toDate`] = 'To date cannot be before the from date';
+            }
+          });
+        }
+        if (experience.education.length === 0) e['edu.list'] = 'Add at least one qualification';
+        experience.education.forEach((x) => {
+          need(`edu.${x.id}.level`, x.level, 'Select a qualification');
+          if (x.level !== CLASS_10) need(`edu.${x.id}.course`, x.course, 'Degree / specialization is required');
+          need(`edu.${x.id}.institution`, x.institution, 'Institution name is required');
+          const year = x.yearOfPassing.trim();
+          if (!year) e[`edu.${x.id}.yearOfPassing`] = 'Year of passing is required';
+          else if (!/^\d{4}$/.test(year) || Number(year) < 1950 || Number(year) > new Date().getFullYear()) {
+            e[`edu.${x.id}.yearOfPassing`] = 'Enter a valid year (not in the future)';
+          }
+        });
+        break;
+      }
+      case 9: {
         DOC_CONFIG.forEach((cfg) => {
-          if (cfg.optionalForFresher && isFresher) return;
+          if (cfg.optional || (cfg.optionalForFresher && isFresher)) return;
           const required = cfg.minFiles ?? 1;
           if (docs[cfg.key].length < required) {
             e[`doc.${cfg.key}`] =
@@ -612,6 +724,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
           lastName: core.lastName.trim(),
           dob: core.dob,
           gender: core.gender,
+          maritalStatus: core.maritalStatus,
           phone: core.phone.trim(),
           alternatePhone: core.alternatePhone.trim(),
           personalEmail: core.personalEmail.trim(),
@@ -651,6 +764,26 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
           optHealthInsurance: insurance.optHealthInsurance,
           dependents: insurance.optHealthInsurance === 'YES' ? insurance.dependents : [],
           nominee: insurance.nominee,
+        };
+      case 8:
+        return {
+          hasExperience: experience.hasExperience,
+          workExperience:
+            experience.hasExperience === 'YES'
+              ? experience.workExperience.map((x) => ({
+                  ...x,
+                  company: x.company.trim(),
+                  designation: x.designation.trim(),
+                  reasonForLeaving: x.reasonForLeaving.trim(),
+                }))
+              : [],
+          education: experience.education.map((x) => ({
+            ...x,
+            course: x.course.trim(),
+            institution: x.institution.trim(),
+            yearOfPassing: x.yearOfPassing.trim(),
+            score: x.score.trim(),
+          })),
         };
       default:
         return undefined; // Step 3 is read-only, nothing to save
@@ -792,7 +925,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
               Object.values(sectionReviews).some((r) => r?.status === 'NEEDS_CORRECTION');
 
             return (
-              <div className="mt-8 grid grid-cols-4 sm:grid-cols-8 gap-1.5 border-t border-slate-100 pt-6">
+              <div className="mt-8 grid grid-cols-3 sm:grid-cols-9 gap-1.5 border-t border-slate-100 pt-6">
                 {STEPS.map((s) => {
                   const secKey = STEP_KEYS_MAP[s.num];
                   const secReview = secKey ? sectionReviews[secKey] : undefined;
@@ -976,6 +1109,18 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                       <option value="Male">Male</option>
                       <option value="Other">Other</option>
                       <option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                  </Field>
+                  <Field label="Marital Status" required error={errors.maritalStatus}>
+                    <select
+                      value={core.maritalStatus}
+                      onChange={(e) => updateCore('maritalStatus', e.target.value)}
+                      className={inputCls(!!errors.maritalStatus)}
+                    >
+                      <option value="">Select marital status</option>
+                      {MARITAL_STATUSES.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
                     </select>
                   </Field>
                 </div>
@@ -1428,11 +1573,192 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
             </div>
           )}
 
-          {/* ============ SECTION 8: DOCUMENTS ============ */}
+          {/* ============ SECTION 8: WORK EXPERIENCE & EDUCATION ============ */}
           {currentStep === 8 && (
+            <div className="space-y-6">
+              <SectionHeader
+                title="Section 8 — Work Experience and Education"
+                subtitle="Your previous employers and academic qualifications."
+              />
+
+              <div className="space-y-4">
+                <PartHeading>Part A: Work Experience</PartHeading>
+                <Field label="Do you have previous work experience?" required error={errors['exp.hasExperience']}>
+                  <YesNoRadio name="hasExperience" value={experience.hasExperience} onChange={setHasExperience} />
+                </Field>
+
+                {experience.hasExperience === 'YES' && (
+                  <div className="space-y-3" data-error={errors['exp.list'] ? 'true' : undefined}>
+                    <div className="flex items-center justify-between">
+                      <h5 className="text-xs font-bold text-slate-700">Previous Employers (most recent first)</h5>
+                      <button
+                        type="button"
+                        onClick={addExperience}
+                        className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add employer
+                      </button>
+                    </div>
+                    {errors['exp.list'] && (
+                      <p className="text-[11px] text-rose-600 font-medium">{errors['exp.list']}</p>
+                    )}
+
+                    {experience.workExperience.map((x, idx) => (
+                      <div key={x.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-700">Employer {idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeExperience(x.id)}
+                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                            aria-label={`Remove employer ${idx + 1}`}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <Field label="Company Name" required error={errors[`exp.${x.id}.company`]}>
+                            <input
+                              type="text"
+                              value={x.company}
+                              onChange={(e) => updateExperience(x.id, 'company', e.target.value)}
+                              className={inputCls(!!errors[`exp.${x.id}.company`])}
+                            />
+                          </Field>
+                          <Field label="Designation" required error={errors[`exp.${x.id}.designation`]}>
+                            <input
+                              type="text"
+                              value={x.designation}
+                              onChange={(e) => updateExperience(x.id, 'designation', e.target.value)}
+                              className={inputCls(!!errors[`exp.${x.id}.designation`])}
+                            />
+                          </Field>
+                          <Field label="From Date" required error={errors[`exp.${x.id}.fromDate`]}>
+                            <input
+                              type="date"
+                              max={todayStr()}
+                              value={x.fromDate}
+                              onChange={(e) => updateExperience(x.id, 'fromDate', e.target.value)}
+                              className={inputCls(!!errors[`exp.${x.id}.fromDate`], 'font-mono')}
+                            />
+                          </Field>
+                          <Field label="To Date (Last Working Day)" required error={errors[`exp.${x.id}.toDate`]}>
+                            <input
+                              type="date"
+                              min={x.fromDate || undefined}
+                              value={x.toDate}
+                              onChange={(e) => updateExperience(x.id, 'toDate', e.target.value)}
+                              className={inputCls(!!errors[`exp.${x.id}.toDate`], 'font-mono')}
+                            />
+                          </Field>
+                          <Field label="Reason for Leaving" optional error={errors[`exp.${x.id}.reasonForLeaving`]}>
+                            <input
+                              type="text"
+                              value={x.reasonForLeaving}
+                              onChange={(e) => updateExperience(x.id, 'reasonForLeaving', e.target.value)}
+                              className={inputCls(!!errors[`exp.${x.id}.reasonForLeaving`])}
+                            />
+                          </Field>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-3 pt-4 border-t border-slate-100" data-error={errors['edu.list'] ? 'true' : undefined}>
+                <div className="flex items-center justify-between">
+                  <PartHeading>Part B: Education</PartHeading>
+                  <button
+                    type="button"
+                    onClick={addEducation}
+                    className="flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add qualification
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-500">Start with your highest qualification.</p>
+                {errors['edu.list'] && (
+                  <p className="text-[11px] text-rose-600 font-medium">{errors['edu.list']}</p>
+                )}
+
+                {experience.education.map((x, idx) => (
+                  <div key={x.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-700">Qualification {idx + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeEducation(x.id)}
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        aria-label={`Remove qualification ${idx + 1}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Field label="Qualification" required error={errors[`edu.${x.id}.level`]}>
+                        <select
+                          value={x.level}
+                          onChange={(e) => updateEducation(x.id, 'level', e.target.value)}
+                          className={inputCls(!!errors[`edu.${x.id}.level`])}
+                        >
+                          <option value="">Select</option>
+                          {EDUCATION_LEVELS.map((l) => (
+                            <option key={l} value={l}>
+                              {l}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Degree / Specialization" required={x.level !== CLASS_10} optional={x.level === CLASS_10} error={errors[`edu.${x.id}.course`]}>
+                        <input
+                          type="text"
+                          placeholder="e.g. B.Tech, Computer Science"
+                          value={x.course}
+                          onChange={(e) => updateEducation(x.id, 'course', e.target.value)}
+                          className={inputCls(!!errors[`edu.${x.id}.course`])}
+                        />
+                      </Field>
+                      <Field label="School / College / University" required error={errors[`edu.${x.id}.institution`]}>
+                        <input
+                          type="text"
+                          value={x.institution}
+                          onChange={(e) => updateEducation(x.id, 'institution', e.target.value)}
+                          className={inputCls(!!errors[`edu.${x.id}.institution`])}
+                        />
+                      </Field>
+                      <Field label="Year of Passing" required error={errors[`edu.${x.id}.yearOfPassing`]}>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          placeholder="YYYY"
+                          value={x.yearOfPassing}
+                          onChange={(e) => updateEducation(x.id, 'yearOfPassing', e.target.value)}
+                          className={inputCls(!!errors[`edu.${x.id}.yearOfPassing`], 'font-mono')}
+                        />
+                      </Field>
+                      <Field label="Percentage / CGPA" optional error={errors[`edu.${x.id}.score`]}>
+                        <input
+                          type="text"
+                          placeholder="e.g. 78% or 8.2 CGPA"
+                          value={x.score}
+                          onChange={(e) => updateEducation(x.id, 'score', e.target.value)}
+                          className={inputCls(!!errors[`edu.${x.id}.score`])}
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ============ SECTION 9: DOCUMENTS ============ */}
+          {currentStep === 9 && (
             <div className="space-y-4">
               <SectionHeader
-                title="Section 8 — Documents Upload"
+                title="Section 9 — Documents Upload"
                 subtitle="Upload clear copies. Accepted formats: PDF, JPG, PNG (max 5 MB per file)."
               />
 
@@ -1463,6 +1789,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                         <div>
                           <p className="text-xs font-bold text-slate-900">
                             {i + 1}. {cfg.label}
+                            {cfg.optional ? (
+                              <span className="text-slate-400 font-normal"> (Optional)</span>
+                            ) : (
+                              !notApplicable && <span className="text-rose-500"> *</span>
+                            )}
                             {notApplicable && <span className="ml-2 text-[10px] font-medium text-slate-400">Not applicable</span>}
                           </p>
                           {cfg.hint && <p className="text-[11px] text-slate-400 mt-0.5">{cfg.hint}</p>}
