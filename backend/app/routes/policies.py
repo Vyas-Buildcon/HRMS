@@ -53,6 +53,7 @@ def _policy_view(p: dict, user: dict) -> dict:
     out = {**p, "status": _pstatus(p), "acknowledged": bool(ack), "acknowledgedAt": (ack or {}).get("acknowledgedAt"),
            "canApprove": _pstatus(p) == "PENDING_APPROVAL" and user.get("role") in POLICY_AUTHORS and p.get("createdByUserId") != user["_id"],
            "canEdit": _pstatus(p) in ("DRAFT", "REJECTED") and user.get("role") in POLICY_AUTHORS}
+    out.pop("extractedText", None)  # only for the HR assistant; large, and would bypass view-only
     if p.get("viewOnly") and user.get("role") not in POLICY_AUTHORS:
         out.pop("fileUrl", None)
     return out
@@ -131,8 +132,11 @@ async def _save_file(files: dict) -> dict:
     if (upload.size or 0) > MAX_UPLOAD_BYTES:
         raise ApiError(400, f"Policy PDF size cannot exceed {format_bytes(MAX_UPLOAD_BYTES)}.")
     saved = await save_upload(upload, DOCUMENTS)
+    from app.utils.policy_text import policy_file_text
+    # kept so the HR assistant can answer from the PDF ("" for scanned PDFs without a text layer)
+    text = await policy_file_text(saved["storedFileName"])
     return {"fileUrl": f"/uploads/documents/{saved['storedFileName']}", "fileName": upload.filename, "fileSize": saved["size"],
-            "storedFileName": saved["storedFileName"]}
+            "storedFileName": saved["storedFileName"], "extractedText": text}
 
 
 async def _body_and_files(request: Request) -> tuple:

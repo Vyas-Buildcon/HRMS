@@ -63,6 +63,12 @@ def is_in_team(manager_emp_id: Optional[str], emp_id: Optional[str]) -> bool:
     return False
 
 
+def contact_email(emp: Optional[dict]) -> Optional[str]:
+    """Where to write to an employee: work e-mail, else their login, else the personal one."""
+    emp = emp or {}
+    return emp.get("workEmail") or (db_store.users.get(emp.get("userId") or "") or {}).get("email") or emp.get("personalEmail") or None
+
+
 def notify_user(user_id: Optional[str], title: str, message: str, kind: str = "SYSTEM") -> None:
     if not user_id:
         return

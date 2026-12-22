@@ -6,6 +6,9 @@ Attendance workflow on top of daily check-in / check-out:
 - Requests: regularization (missed punch), overtime and comp-off. They go to the reporting
   manager (a manager's own request goes to *their* manager; nobody approves their own) and
   only change attendance once approved.
+- Late marks: a set number per calendar month (3) is allowed; every late day after that counts as a half day.
+- Gate pass: a few hours (2) per calendar month to leave early, taken at once or split over several days. It
+  needs no approval; the reporting manager is told by notification and e-mail.
 - HR bulk upload (row-wise errors), biometric / device punches (de-duplicated), month lock with
   a second-person unlock, and month finalisation that feeds paid days / LOP to payroll.
 Finance / Accounts / Auditors have read-only access to attendance.
@@ -26,12 +29,13 @@ from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import audit, read_body, read_fields_and_files
 from app.routes.leave import credit_compoff, holidays_for
+from app.services.mailer import send_notice_mail
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.workflow import (
-    actor_name, add_payroll_input, cancel_payroll_inputs, employee_name, is_in_team, manager_of, my_employee_id,
-    notify_employee, notify_roles,
+    actor_name, add_payroll_input, cancel_payroll_inputs, contact_email, employee_name, is_in_team, manager_of, my_employee_id,
+    notify_employee, notify_roles, notify_user,
 )
 
 router = APIRouter()
@@ -41,22 +45,26 @@ DEVICE_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2")  # device configur
 ATT_READ_ALL = ATT_ADMIN_ROLES + ("AUDITORS",)
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 PRESENT_STATUSES = ("PRESENT", "LATE", "WORK_FROM_HOME", "HALF_DAY")
+GATE_PASS_MINUTES = 120  # default allowance per calendar month (settings: gatePassHours)
+GATE_PASS_STEP = 30      # taken in half-hour steps
 
 
 # ------------------------------------------------------------------ settings
 
 def settings() -> dict:
-    if "settings" not in modules_store.attendanceSettings:
-        modules_store.attendanceSettings["settings"] = {
-            "_id": "settings",
-            "lateMarksPerHalfDay": 3,       # every 3 late marks in a month = 0.5 day LOP
-            "outsideGeofence": "FLAG",      # FLAG (accept, marked) or BLOCK
-            "otMultiplier": 2.0,            # overtime paid at 2x the hourly rate
-            "compOffExpiryDays": 60,
-            "halfDayMinHours": 4,
-            "fullDayMinHours": 8,
-        }
-    return modules_store.attendanceSettings["settings"]
+    s = modules_store.attendanceSettings.setdefault("settings", {"_id": "settings"})
+    for key, default in (
+        ("lateMarksAllowed", 3),        # per calendar month; each later one counts as a half day
+        ("gatePassHours", GATE_PASS_MINUTES / 60),
+        ("outsideGeofence", "FLAG"),    # FLAG (accept, marked) or BLOCK
+        ("otMultiplier", 2.0),          # overtime paid at 2x the hourly rate
+        ("compOffExpiryDays", 60),
+        ("halfDayMinHours", 4),
+        ("fullDayMinHours", 8),
+    ):
+        s.setdefault(key, default)
+    s.pop("lateMarksPerHalfDay", None)  # the earlier rule: half a day for every 3 late marks
+    return s
 
 
 @router.get("/attendance/settings")
@@ -68,8 +76,8 @@ async def get_settings(_: dict = Depends(require_auth)):
 async def save_settings(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
     b = await read_body(request)
     s = settings()
-    old = dict(s)
-    for key, cast, lo, hi in (("lateMarksPerHalfDay", int, 1, 31), ("otMultiplier", float, 1, 4), ("compOffExpiryDays", int, 1, 365),
+    old, new = dict(s), {}
+    for key, cast, lo, hi in (("lateMarksAllowed", int, 0, 31), ("gatePassHours", float, 0, 8), ("otMultiplier", float, 1, 4), ("compOffExpiryDays", int, 1, 365),
                               ("halfDayMinHours", float, 1, 12), ("fullDayMinHours", float, 1, 16)):
         if key in b:
             try:
@@ -78,11 +86,14 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*ATT
                 raise ApiError(400, f"{key} must be a number.")
             if not lo <= v <= hi:
                 raise ApiError(400, f"{key} must be between {lo} and {hi}.")
-            s[key] = v
+            if key == "gatePassHours" and v * 60 % GATE_PASS_STEP:
+                raise ApiError(400, "Gate pass hours must be in half-hour steps.")
+            new[key] = v
     if "outsideGeofence" in b:
         if b["outsideGeofence"] not in ("FLAG", "BLOCK"):
             raise ApiError(400, "outsideGeofence must be FLAG or BLOCK.")
-        s["outsideGeofence"] = b["outsideGeofence"]
+        new["outsideGeofence"] = b["outsideGeofence"]
+    s.update(new)
     audit(user, "ATTENDANCE_SETTINGS_UPDATED", "ATTENDANCE", "AttendanceSettings", "settings",
           {"changes": [{"field": k, "oldValue": old.get(k), "newValue": s.get(k)} for k in s if old.get(k) != s.get(k)]})
     return {"settings": s}
@@ -111,6 +122,20 @@ def shift_for(emp: dict, on: str) -> Optional[dict]:
     return shift
 
 
+def _gate_pass_minutes(emp_id: Optional[str], period: str) -> int:
+    """Gate pass minutes taken for a date (YYYY-MM-DD) or in a month (YYYY-MM)."""
+    return sum(r.get("minutes", GATE_PASS_MINUTES) for r in modules_store.attendanceRequests.values()
+               if r["kind"] == "GATE_PASS" and r["employeeId"] == emp_id and r["status"] == "APPROVED" and r["date"].startswith(period))
+
+
+def _gate_pass_allowance() -> int:
+    return round(float(settings()["gatePassHours"]) * 60)
+
+
+def _hours_text(minutes: int) -> str:
+    return f"{minutes / 60:g} hour{'' if minutes == 60 else 's'}"
+
+
 def mark_timing(record: dict, emp: dict) -> None:
     """Late coming (after start + grace) and early going (before end), using the day's shift."""
     shift = shift_for(emp, record["date"])
@@ -118,6 +143,9 @@ def mark_timing(record: dict, emp: dict) -> None:
         return
     start, end = _minutes(shift.get("startTime")), _minutes(shift.get("endTime"))
     grace = int(shift.get("gracePeriodMinutes") or 0)
+    allowed_early = _gate_pass_minutes(record.get("employeeId"), record["date"])
+    excused_hours = 0.0
+    record["gatePass"] = bool(allowed_early)
     cin, cout = _minutes(record.get("checkInTime")), _minutes(record.get("checkOutTime"))
     record["shiftName"] = shift.get("name")
     if start is not None and cin is not None:
@@ -133,9 +161,10 @@ def mark_timing(record: dict, emp: dict) -> None:
         if shift.get("isNightShift") and early > 12 * 60:
             early -= 24 * 60
         record["earlyMinutes"] = max(0, early)
-        record["isEarlyOut"] = early > 0
+        record["isEarlyOut"] = early > allowed_early
+        excused_hours = min(max(0, early), allowed_early) / 60
     hours = record.get("effectiveWorkingHours") or 0
-    if cout is not None and hours and hours < settings()["halfDayMinHours"] - 1e-9:
+    if cout is not None and hours and hours + excused_hours < settings()["halfDayMinHours"] - 1e-9:
         record["status"] = "HALF_DAY"
 
 
@@ -216,7 +245,80 @@ def _can_decide(user: dict, req: dict) -> bool:
 
 
 def _req_view(req: dict, user: dict) -> dict:
-    return {**req, "approverName": employee_name(req.get("approverId")) or "HR", "canDecide": req["status"] == "PENDING" and _can_decide(user, req)}
+    return {**req, "approverName": employee_name(req.get("approverId")) or "HR", "canDecide": req["status"] == "PENDING" and _can_decide(user, req),
+            "canCancel": _can_cancel_gate_pass(user, req)}
+
+
+def _can_cancel_gate_pass(user: dict, req: dict) -> bool:
+    """Own pass, until the day is over or they have checked out on it."""
+    return (req["kind"] == "GATE_PASS" and req["status"] == "APPROVED" and req["employeeId"] == my_employee_id(user)
+            and req["date"] >= today_str() and not (_record_for(req["employeeId"], req["date"]) or {}).get("checkOutTime"))
+
+
+async def _tell_manager(req: dict, title: str, message: str) -> None:
+    """Notification + e-mail to the reporting manager (HR if there is none). A mail problem never blocks the pass."""
+    manager = db_store.employees.get(req.get("approverId") or "")
+    if manager:
+        login = db_store.users.get(manager.get("userId") or "") or {}
+        people = [{"userId": login.get("_id"), "name": employee_name(manager["_id"]), "email": login.get("email") or contact_email(manager)}]
+    else:
+        people = [{"userId": u["_id"], "name": actor_name(u), "email": u.get("email")} for u in db_store.users.values()
+                  if u.get("role") == "HR" and u.get("isActive", True) and my_employee_id(u) != req["employeeId"]]
+    for p in people:
+        notify_user(p["userId"], title, message, "ATTENDANCE")
+    rows = [("Employee", f"{req['employeeName']} ({req.get('employeeCode') or '-'})"), ("Date", req["date"]),
+            ("Leaving early by", _hours_text(req.get("minutes", GATE_PASS_MINUTES))),
+            ("Can leave from", req.get("leaveFrom")), ("Shift ends", req.get("shiftEnd")), ("Reason", req["reason"])]
+    try:
+        await send_notice_mail(people, f"{title}: {req['employeeName']} ({req['date']})", message, rows, "This is for your information. No approval is needed.")
+    except Exception as err:  # noqa: BLE001
+        print("[mailer] Gate pass e-mail failed:", err)
+
+
+async def _take_gate_pass(emp: dict, day: str, hours, reason: str, user: dict) -> dict:
+    me, today = emp["_id"], today_str()
+    if day < today:
+        raise ApiError(400, "A gate pass cannot be taken for a past date.")
+    if day[:7] != today[:7]:
+        raise ApiError(400, "You can only use this month's gate pass hours. Next month's become available on the 1st.")
+    try:
+        minutes = round(float(hours) * 60)
+    except (TypeError, ValueError, OverflowError):
+        raise ApiError(400, "Choose how many hours early you want to leave.")
+    if minutes <= 0 or minutes % GATE_PASS_STEP:
+        raise ApiError(400, "Gate pass hours are taken in half-hour steps.")
+    allowance = _gate_pass_allowance()
+    if not allowance:
+        raise ApiError(400, "Gate passes are switched off.")
+    left = allowance - _gate_pass_minutes(me, day[:7])
+    if left <= 0:
+        raise ApiError(409, f"You have used all {_hours_text(allowance)} of this month's gate pass.")
+    if minutes > left:
+        raise ApiError(409, f"You have only {_hours_text(left)} of gate pass left this month.")
+    if _gate_pass_minutes(me, day):
+        raise ApiError(409, "You already have a gate pass for that day. Cancel it first to change the hours.")
+    if _is_off_day(emp, day):
+        raise ApiError(400, "That date is a weekly off or holiday; no gate pass is needed.")
+    if any(lr.get("employeeId") == me and lr.get("status") == "APPROVED" and not lr.get("isHalfDay") and lr["startDate"] <= day <= lr["endDate"]
+           for lr in modules_store.leaveRequests.values()):
+        raise ApiError(400, "You are on approved leave that day.")
+    if (_record_for(me, day) or {}).get("checkOutTime"):
+        raise ApiError(400, "You have already checked out for that day.")
+    shift_end = (shift_for(emp, day) or {}).get("endTime")
+    end = _minutes(shift_end)
+    leave_from = None
+    if end is not None:
+        start = (end - minutes) % (24 * 60)
+        leave_from = f"{start // 60:02d}:{start % 60:02d}"
+    rid = f"attreq_{now_ms()}_{rand_base36(4)}"
+    req = {"_id": rid, "kind": "GATE_PASS", "employeeId": me, "employeeName": employee_name(me), "employeeCode": emp.get("employeeCode"),
+           "date": day, "reason": reason, "minutes": minutes, "leaveFrom": leave_from, "shiftEnd": shift_end, "status": "APPROVED",
+           "approverId": _approver(me), "raisedAt": now_iso()}
+    modules_store.attendanceRequests[rid] = req
+    await _tell_manager(req, "Gate pass", f"{req['employeeName']} is using their gate pass on {day} and may leave "
+                                          f"{_hours_text(minutes)} early" + (f" (from {leave_from})." if leave_from else "."))
+    audit(user, "ATTENDANCE_GATE_PASS_TAKEN", "ATTENDANCE", "AttendanceRequest", rid, {"date": day, "minutes": minutes, "leaveFrom": leave_from})
+    return {"request": _req_view(req, user)}
 
 
 def _record_for(emp_id: str, day: str) -> Optional[dict]:
@@ -252,11 +354,13 @@ async def raise_request(request: Request, user: dict = Depends(require_auth)):
         d = date.fromisoformat(day)
     except ValueError:
         raise ApiError(400, "Date must be YYYY-MM-DD.")
-    if d > date.today():
+    if kind != "GATE_PASS" and d > date.today():
         raise ApiError(400, "You cannot raise this for a future date.")
     if not reason:
         raise ApiError(400, "Give a reason.")
     require_unlocked(day)
+    if kind == "GATE_PASS":
+        return await _take_gate_pass(emp, d.isoformat(), b.get("hours"), reason, user)
     if any(r for r in modules_store.attendanceRequests.values()
            if r["employeeId"] == me and r["date"] == day and r["kind"] == kind and r["status"] == "PENDING"):
         raise ApiError(409, "You already have a pending request of this kind for that date.")
@@ -290,7 +394,7 @@ async def raise_request(request: Request, user: dict = Depends(require_auth)):
         days = 1.0 if (rec.get("effectiveWorkingHours") or 0) >= settings()["fullDayMinHours"] - 1 else 0.5
         data = {"days": days}
     else:
-        raise ApiError(400, "kind must be REGULARIZATION, OVERTIME or COMP_OFF.")
+        raise ApiError(400, "kind must be REGULARIZATION, OVERTIME, COMP_OFF or GATE_PASS.")
 
     rid = f"attreq_{now_ms()}_{rand_base36(4)}"
     req = {"_id": rid, "kind": kind, "employeeId": me, "employeeName": employee_name(me), "employeeCode": emp.get("employeeCode"),
@@ -322,6 +426,20 @@ async def list_requests(scope: str = "mine", status: Optional[str] = None, user:
         items = [r for r in items if r["status"] == status]
     items.sort(key=lambda r: r["raisedAt"], reverse=True)
     return {"requests": [_req_view(r, user) for r in items]}
+
+
+@router.post("/attendance/requests/{req_id}/cancel")
+async def cancel_gate_pass(req_id: str, user: dict = Depends(require_auth)):
+    """Give back an unused gate pass, so the hours can be taken on another day of the month."""
+    req = modules_store.attendanceRequests.get(req_id)
+    if not req or req["employeeId"] != my_employee_id(user):
+        raise ApiError(404, "Request not found.")
+    if not _can_cancel_gate_pass(user, req):
+        raise ApiError(400, "Only a gate pass that has not been used yet can be cancelled.")
+    req.update({"status": "CANCELLED", "cancelledAt": now_iso()})
+    await _tell_manager(req, "Gate pass cancelled", f"{req['employeeName']} cancelled their gate pass for {req['date']}.")
+    audit(user, "ATTENDANCE_GATE_PASS_CANCELLED", "ATTENDANCE", "AttendanceRequest", req_id, {"date": req["date"]})
+    return {"request": _req_view(req, user)}
 
 
 @router.post("/attendance/requests/{req_id}/decide")
@@ -553,6 +671,35 @@ def _month_days(month: str) -> list:
     return out
 
 
+def is_late(rec: dict) -> bool:
+    return bool(rec.get("isLate") or rec.get("status") == "LATE")
+
+
+def late_days(emp: dict, records) -> list:
+    """Dates with a late mark among one employee's records of one month, in order. Days off and leave days don't count."""
+    on_leave = [(r["startDate"], r["endDate"]) for r in modules_store.leaveRequests.values()
+                if r.get("employeeId") == emp["_id"] and r.get("status") == "APPROVED"]
+    return sorted({r["date"] for r in records if is_late(r) and r.get("status") in PRESENT_STATUSES and not _is_off_day(emp, r["date"])
+                   and not any(a <= r["date"] <= b for a, b in on_leave)})
+
+
+def flag_late_half_days(records: list) -> list:
+    """Copies of the records, with lateHalfDay=True on late days beyond the month's allowance."""
+    groups: dict = {}
+    for r in db_store.attendanceRecords.values():
+        if r.get("date") and is_late(r):
+            groups.setdefault((r.get("employeeId"), r["date"][:7]), []).append(r)
+    allowed, flagged = int(settings()["lateMarksAllowed"]), set()
+    for (emp_id, month), late in groups.items():
+        emp, final = db_store.employees.get(emp_id or ""), modules_store.attendanceSummaries.get(month)
+        if final:  # a finalised month keeps the result it was finalised with
+            days = ((final.get("rows") or {}).get(emp_id) or {}).get("lateHalfDates") or []
+        else:
+            days = late_days(emp, late)[allowed:] if emp and len(late) > allowed else []
+        flagged.update((emp_id, d) for d in days)
+    return [{**r, "lateHalfDay": True} if (r.get("employeeId"), r.get("date")) in flagged else r for r in records]
+
+
 def summarise(emp: dict, month: str) -> dict:
     from app.routes.leave import _settings as leave_settings
     weekend = set(leave_settings().get("weekendDays") or [5, 6])
@@ -568,8 +715,9 @@ def summarise(emp: dict, month: str) -> dict:
         for d in _month_days(month):
             if lr["startDate"] <= d.isoformat() <= lr["endDate"]:
                 leave_days[d.isoformat()] = 0.5 if lr.get("isHalfDay") else 1
-    working = present = absent = half = on_leave = 0.0
-    late = 0
+    working = present = absent = half = on_leave = late_deduction = 0.0
+    late = late_days(emp, recs.values())
+    late_half = late[int(settings()["lateMarksAllowed"]):]
     for d in _month_days(month):
         day = d.isoformat()
         if day < joined or day > last_day or d.weekday() in weekend or day in hols:
@@ -585,18 +733,18 @@ def summarise(emp: dict, month: str) -> dict:
             if rec.get("status") == "HALF_DAY":
                 present += 0.5
                 half += 0.5
+            elif day in late_half:
+                present += 0.5
+                late_deduction += 0.5
             else:
                 present += 1
-            late += 1 if rec.get("isLate") or rec.get("status") == "LATE" else 0
         else:
             absent += 1
-    per_half = int(settings()["lateMarksPerHalfDay"])
-    late_deduction = (late // per_half) * 0.5
     ot_hours = sum(r.get("hours") or 0 for r in modules_store.attendanceRequests.values()
                    if r["employeeId"] == emp["_id"] and r["kind"] == "OVERTIME" and r["status"] == "APPROVED" and r["date"].startswith(month))
     return {"employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "employeeCode": emp.get("employeeCode"),
             "department": emp.get("department"), "month": month, "workingDays": working, "presentDays": present,
-            "leaveDays": on_leave, "halfDays": half, "absentDays": absent, "lateMarks": late, "lateDeductionDays": late_deduction,
+            "leaveDays": on_leave, "halfDays": half, "absentDays": absent, "lateMarks": len(late), "lateDeductionDays": late_deduction, "lateHalfDates": late_half,
             "lopDays": absent + half + late_deduction, "approvedOvertimeHours": round(ot_hours, 2)}
 
 

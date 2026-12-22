@@ -914,10 +914,19 @@ class ModulesStore:
 
     # ---------------------------------------------------------------- Form 24Q
 
+    def _ensure_24q(self) -> None:
+        """Before any Form 24Q file is uploaded the data is empty: give it the expected shape."""
+        for d in (self.form24QData, self.form24QDataQ1):
+            d.setdefault("employees", [])
+            d.setdefault("challans", [])
+            d.setdefault("filingSummary", {})
+
     def get_form24q_data(self) -> dict:
+        self._ensure_24q()
         return self.form24QData
 
     def update_form24q_status(self, status: str, acknowledgement_number: Optional[str] = None) -> dict:
+        self._ensure_24q()
         summary = self.form24QData["filingSummary"]
         summary["status"] = status
         if acknowledgement_number is not None:
@@ -927,10 +936,12 @@ class ModulesStore:
         return self.form24QData
 
     def update_form24q_summary(self, summary: dict) -> dict:
+        self._ensure_24q()
         self.form24QData["filingSummary"] = merge(self.form24QData["filingSummary"], summary)
         return self.form24QData
 
     def validate_form24q(self) -> dict:
+        self._ensure_24q()
         data = self.form24QData
         total_employee_tds = clean_num(sum(e.get("tdsDeducted") or 0 for e in data["employees"]))
         target_tax = data["filingSummary"].get("totalTaxDeposited")
@@ -957,9 +968,11 @@ class ModulesStore:
         }
 
     def get_form24q_data_q1(self) -> dict:
+        self._ensure_24q()
         return self.form24QDataQ1
 
     def get_cross_quarter_analysis(self) -> dict:
+        self._ensure_24q()
         q4 = self.form24QData["employees"]
         q1 = self.form24QDataQ1["employees"]
         q4_pans = {e["PAN"].upper().strip() for e in q4}
@@ -971,9 +984,9 @@ class ModulesStore:
             pan = q1_emp["PAN"].upper()
             q4_emp = q4_map.get(pan)
             if q4_emp:
-                q4_monthly = q4_emp["salaryPaid"] / 3
-                q1_monthly = q1_emp["salaryPaid"] / 3
-                if q1_monthly > q4_monthly * 1.35 or q1_emp["tdsDeducted"] > q4_emp["tdsDeducted"] * 1.5:
+                q4_monthly = (q4_emp.get("salaryPaid") or 0) / 3
+                q1_monthly = (q1_emp.get("salaryPaid") or 0) / 3
+                if q1_monthly > q4_monthly * 1.35 or (q1_emp.get("tdsDeducted") or 0) > (q4_emp.get("tdsDeducted") or 0) * 1.5:
                     anomalies.append({
                         "pan": pan,
                         "name": q1_emp["name"],
@@ -988,6 +1001,7 @@ class ModulesStore:
         }
 
     def get_employee_full_year_history(self, pan: str) -> dict:
+        self._ensure_24q()
         clean_pan = pan.upper().strip()
         q4_emp = next((e for e in self.form24QData["employees"] if e["PAN"].upper() == clean_pan), None)
         q1_emp = next((e for e in self.form24QDataQ1["employees"] if e["PAN"].upper() == clean_pan), None)

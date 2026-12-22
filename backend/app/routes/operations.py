@@ -13,7 +13,7 @@ from app.routes.common import audit, read_body
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.templates.letter_gallery import LETTER_TEMPLATE_GALLERY, get_gallery_template
-from app.utils.jsutil import now_iso, now_ms, rand_base36, s, truthy
+from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, s, truthy
 
 router = APIRouter()
 
@@ -112,18 +112,82 @@ OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 NO_POLICY_TOKEN = "[NO_POLICY_FOUND]"
 
 
+def _hrms_rules_context() -> str:
+    """Rules the HRMS itself enforces, read from the live settings, so the assistant can answer them
+    even when HR has not uploaded a written policy."""
+    lines = []
+    try:
+        from app.routes.attendance_mgmt import settings as att_settings
+        a = att_settings()
+        lines += [
+            f"- Late marks: {a.get('lateMarksAllowed', 3)} late marks are allowed each calendar month; every late day after that counts as a half day (loss of pay). Weekly offs and leave days do not count.",
+            f"- Gate pass: {a.get('gatePassHours', 2):g} hours per calendar month to leave early, all at once or split over several days in half-hour steps. "
+            "No approval is needed; the reporting manager is informed. Unused hours do not carry over. Taken from the Leave page (Use gate pass) and can be cancelled until used.",
+            f"- A day with fewer than {a.get('halfDayMinHours', 4):g} hours worked is a half day; {a.get('fullDayMinHours', 8):g} hours is a full day.",
+            f"- Approved overtime is paid at {a.get('otMultiplier', 2):g}x the hourly rate; comp-off credits expire after {a.get('compOffExpiryDays', 60)} days.",
+            "- Missed punches are fixed with a regularization request (Attendance page), approved by the reporting manager.",
+        ]
+    except Exception as err:  # noqa: BLE001
+        print("[ai] attendance rules unavailable:", err)
+    try:
+        from app.routes.leave import _settings as leave_settings, _types as leave_types
+        for t in leave_types():
+            if not t.get("active", True):
+                continue
+            bits = [f"{t.get('annualEntitlement', 0):g} days a year" if t.get("paid", True) else "unpaid"]
+            if t.get("carryForwardMax"):
+                bits.append(f"up to {t['carryForwardMax']:g} days carry forward")
+            if t.get("encashable"):
+                bits.append(f"up to {t.get('encashMax') or 0:g} days encashable at year end")
+            lines.append(f"- Leave type {t.get('name')} ({t.get('code')}): " + ", ".join(bits) + ".")
+        sla = leave_settings().get("slaDays")
+        lines.append("- Leave is applied from the Leave page and approved by the reporting manager (or their delegate)"
+                     + (f"; requests not acted on within {sla} days are escalated." if sla else "."))
+    except Exception as err:  # noqa: BLE001
+        print("[ai] leave rules unavailable:", err)
+    lines.append("- The work e-mail is added by the employee in My Profile; after that all HRMS e-mails go to it. Resignation is raised from My Lifecycle.")
+    return "\n".join(lines)
+
+
+POLICY_CHARS = 12_000   # per policy sent to the assistant
+POLICIES_CHARS = 60_000  # all policies together
+
+
+async def _policy_context(user: dict) -> str:
+    """Published policies that apply to the person asking, with the text of their PDFs."""
+    from app.routes.policies import _applies, _my_emp, _pstatus
+    from app.utils.policy_text import policy_file_text
+    emp = _my_emp(user)
+    blocks, total = [], 0
+    for p in modules_store.get_policies():
+        if _pstatus(p) != "PUBLISHED" or not _applies(p, emp):
+            continue  # drafts, rejected, archived (replaced) versions and other locations/grades are not policy
+        if p.get("storedFileName") and "extractedText" not in p:
+            p["extractedText"] = await policy_file_text(p["storedFileName"])  # PDFs uploaded before text was kept
+        content = js_str(p.get("content") or "")
+        if content.startswith("See the attached document:"):
+            content = ""
+        text = "\n".join(x for x in (content, p.get("extractedText") or "") if x.strip()) or p.get("summary") or ""
+        if not text.strip():
+            text = "(The policy document could not be read; refer the employee to the Policies page.)"
+        block = (f"Title: {p.get('title')} ({p.get('version') or 'v1'}, effective {p.get('effectiveDate') or '-'})\n"
+                 f"Category: {p.get('category')}\nSummary: {p.get('summary') or '-'}\nText:\n{text[:POLICY_CHARS]}\n---")
+        if total + len(block) > POLICIES_CHARS:
+            break
+        blocks.append(block)
+        total += len(block)
+    return "\n".join(blocks)
+
+
 @router.post("/ai/chat")
-async def ai_chat(request: Request, _: dict = Depends(require_auth)):
+async def ai_chat(request: Request, user: dict = Depends(require_auth)):
     body = await read_body(request)
     prompt = s(body.get("prompt") or body.get("message") or "").strip()
     if not prompt:
         raise ApiError(400, "Prompt is required.")
 
-    policy_context = "\n".join(
-        f"Title: {p.get('title')}\nCategory: {p.get('category')}\nSummary: {p.get('summary')}\n"
-        f"Content/Details: {p.get('summary') or p.get('title')}\n---"
-        for p in modules_store.get_policies()
-    )
+    policy_context = await _policy_context(user)
+    rules_context = _hrms_rules_context()
 
     api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
     if not api_key:
@@ -132,14 +196,18 @@ async def ai_chat(request: Request, _: dict = Depends(require_auth)):
 
     full_prompt = f"""You are the vetan.ai HR Assistant for vetan.ai HRMS.
 Here is the complete list of official company policies currently registered in the organization:
-{policy_context or 'No company policies uploaded yet.'}
+{policy_context or 'No written company policies uploaded yet.'}
+
+Rules the HRMS applies automatically (current settings; these are official too):
+{rules_context}
 
 Employee Query: "{prompt}"
 
 Instructions:
-1. Answer the employee's query accurately using the company policies provided above.
-2. Carefully evaluate whether the policies cover this query. If there are NO company policies regarding this specific query, you MUST start your response with the exact token "{NO_POLICY_TOKEN}" and state politely that no official company policy was found for this query, then ask the employee if they would like you to raise an HR Support Ticket to the People Operations team for this query.
-3. Be professional, helpful, and concise."""
+1. Answer the employee's query accurately using the company policies and the HRMS rules above.
+2. You may also answer general questions about what you can do and how to use the HRMS (where to apply leave, take a gate pass, raise a ticket, update the profile). For these, do not use the token below.
+3. If the query is about a company rule that neither the policies nor the HRMS rules cover, you MUST start your response with the exact token "{NO_POLICY_TOKEN}" and state politely that no official company policy was found for this query, then ask the employee if they would like you to raise an HR Support Ticket to the People Operations team for this query. Never invent a policy.
+4. Be professional, helpful, and concise."""
 
     import httpx
 

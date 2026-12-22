@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { NewJoinerData, NewJoinerFormModal } from '../components/onboarding/NewJoinerForm';
 import { useAuth } from '../context/AuthContext';
 import { modulesService } from '../services/modulesService';
 import { recruitmentService, OfferInput } from '../services/recruitmentService';
@@ -351,7 +352,6 @@ export const RecruitmentPage: React.FC = () => {
   const [approving, setApproving] = useState<{ cand: JobCandidate; decision: 'APPROVED' | 'REJECTED' } | null>(null);
   const [approveComment, setApproveComment] = useState('');
   const [converting, setConverting] = useState<JobCandidate | null>(null);
-  const [convertForm, setConvertForm] = useState({ workEmail: '', panNumber: '', aadhaarNumber: '', department: '', joiningDate: '', phone: '' });
   const [rejecting, setRejecting] = useState<JobCandidate | null>(null);
   const [rejectForm, setRejectForm] = useState({ reason: '', notifyCandidate: true });
 
@@ -554,15 +554,29 @@ export const RecruitmentPage: React.FC = () => {
     }
   };
 
-  const submitConvert = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Same new-joiner form the onboarding queue used; the person lands in the onboarding queue with an invite.
+  const submitConvert = async (data: NewJoinerData) => {
     if (!converting) return;
-    run(async () => {
-      const res = await recruitmentService.convertToEmployee(converting._id, convertForm);
-      closeAll();
-      flash(res.message);
-      await loadCandidates();
-    });
+    const res = await recruitmentService.convertToEmployee(converting._id, { ...data });
+    closeAll();
+    flash(res.message);
+    await loadCandidates();
+  };
+  const convertInitial = (c: JobCandidate): Partial<NewJoinerData> => {
+    const job = jobOf(c);
+    const parts = (c.fullName || '').trim().split(/\s+/);
+    return {
+      firstName: parts[0] || '',
+      lastName: parts.slice(1).join(' '),
+      personalEmail: c.email || '',
+      phone: c.phone || '',
+      department: job?.department || '',
+      designation: c.offer?.designation || job?.title || '',
+      joiningDate: c.offer?.joiningDate || new Date().toISOString().split('T')[0],
+      employmentType: job?.type || 'FULL_TIME',
+      location: c.offer?.location || job?.location || '',
+      reportingManagerId: job?.hiringManagerId || '',
+    };
   };
 
   const submitReject = (e: React.FormEvent) => {
@@ -811,7 +825,6 @@ export const RecruitmentPage: React.FC = () => {
                   <button
                     onClick={() => {
                       setErrors([]);
-                      setConvertForm({ workEmail: '', panNumber: '', aadhaarNumber: '', department: job?.department || '', joiningDate: c.offer?.joiningDate || '', phone: c.phone || '' });
                       setConverting(c);
                     }}
                     className={actionBtn('bg-primary hover:bg-primary-hover text-white')}
@@ -1599,47 +1612,23 @@ export const RecruitmentPage: React.FC = () => {
       )}
 
       {converting && (
-        <Modal title="Convert to employee" subtitle="Creates the Core HR record from the candidate and offer details." onClose={closeAll} wide>
-          <form onSubmit={submitConvert} className="space-y-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-600">
-              <span>Name: <b>{converting.fullName}</b></span>
-              <span>Personal e-mail: <b>{converting.email}</b></span>
-              <span>Designation: <b>{converting.offer?.designation}</b></span>
-              <span>CTC: <b>{inr(converting.offer?.annualCtc)}</b></span>
-              <span>Reporting to: <b>{jobOf(converting)?.hiringManagerName || converting.offer?.reportingTo || '—'}</b></span>
+        <NewJoinerFormModal
+          title="Convert to employee"
+          subtitle={`${converting.fullName} · ${converting.jobTitle || converting.offer?.designation || ''}`}
+          initial={convertInitial(converting)}
+          codeOptional
+          submitLabel="Convert & send onboarding invite"
+          onClose={closeAll}
+          onSubmit={submitConvert}
+          banner={
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">
               <span>Offer: <b>v{converting.offer?.version || 1} accepted</b></span>
+              <span>Offered CTC: <b>{inr(converting.offer?.annualCtc)}</b> (split it into Basic + DA and HRA below)</span>
+              <span>Reporting to: <b>{jobOf(converting)?.hiringManagerName || converting.offer?.reportingTo || '—'}</b></span>
+              <span>PAN, Aadhaar and bank details are filled in by the employee during onboarding.</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Work e-mail (login) *">
-                <input required type="email" value={convertForm.workEmail} onChange={(e) => setConvertForm({ ...convertForm, workEmail: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="Date of joining *">
-                <input required type="date" value={convertForm.joiningDate} onChange={(e) => setConvertForm({ ...convertForm, joiningDate: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="Department *">
-                <select required value={convertForm.department} onChange={(e) => setConvertForm({ ...convertForm, department: e.target.value })} className={inputCls}>
-                  <option value="">Select...</option>
-                  {departments.map((d) => (
-                    <option key={d._id} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Mobile *">
-                <input required value={convertForm.phone} onChange={(e) => setConvertForm({ ...convertForm, phone: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="PAN *">
-                <input required maxLength={10} value={convertForm.panNumber} onChange={(e) => setConvertForm({ ...convertForm, panNumber: e.target.value.toUpperCase() })} className={`${inputCls} font-mono uppercase`} placeholder="ABCDE1234F" />
-              </Field>
-              <Field label="Aadhaar *">
-                <input required inputMode="numeric" maxLength={14} value={convertForm.aadhaarNumber} onChange={(e) => setConvertForm({ ...convertForm, aadhaarNumber: e.target.value })} className={`${inputCls} font-mono`} />
-              </Field>
-            </div>
-            <Errors errors={errors} />
-            <Footer onCancel={closeAll} busy={busy} label="Create employee" />
-          </form>
-        </Modal>
+          }
+        />
       )}
 
       {rejecting && (

@@ -25,7 +25,8 @@ from app.utils.salary_structure import compute_salary_structure
 
 outbox: list = []
 
-DEFAULT_FROM = "vetan.ai HR <noreply@mantriaiprojects.com>"
+# Used only when MAIL_FROM is not set. The sender's domain must be verified with the mail provider.
+DEFAULT_FROM = "vetan.ai HR <noreply@vyasbuildcon.com>"
 
 
 def _resend_api_key() -> Optional[str]:
@@ -52,8 +53,6 @@ def _smtp_configured() -> bool:
 
 def sender_address() -> str:
     """The From address outgoing mail actually uses (shown to HR so they know who sent it)."""
-    if _resend_api_key():
-        return DEFAULT_FROM
     return os.environ.get("MAIL_FROM") or os.environ.get("RESEND_FROM") or DEFAULT_FROM
 
 
@@ -127,12 +126,11 @@ async def send_mail(mail: dict) -> dict:
     if resend_key:
         print(f"[mailer] Attempting Resend API call to recipient: {to} from {raw_from}")
         payload = {
-            "from": DEFAULT_FROM,
+            "from": raw_from,
             "to": [to],
             "subject": mail.get("subject"),
             "html": mail.get("html"),
             "text": mail.get("text"),
-            "reply_to": "noreply@mantriaiprojects.com",
         }
         if mail.get("cc"):
             payload["cc"] = [mail["cc"]]
@@ -151,18 +149,18 @@ async def send_mail(mail: dict) -> dict:
             if resp.status_code >= 400:
                 msg = data.get("message") if isinstance(data, dict) else None
                 msg = msg or json.dumps(data) or f"HTTP {resp.status_code}"
-                print("[mailer] Resend API error handled gracefully (simulating outbox delivery):", msg)
-                # Fallback to simulated delivery so app operations succeed without error
-                sent = {"delivered": True, "simulated": True, "messageId": f"sim_fallback_{mail_id}", "error": f"Resend API bypassed ({msg})"}
+                # Reported as a failure (never as delivered); Brevo / SMTP are tried next if configured
+                print(f"[mailer] Resend refused the e-mail to {to}:", msg)
+                errors.append(f"Resend: {msg}")
             else:
                 sent = {"delivered": True, "simulated": False, "messageId": data.get("id")}
         except Exception as err:  # noqa: BLE001
-            print("[mailer] Resend send exception, falling back to outbox simulation:", err)
-            sent = {"delivered": True, "simulated": True, "messageId": f"sim_fallback_{mail_id}", "error": f"Resend API bypassed ({err})"}
+            print(f"[mailer] Resend could not be reached for {to}:", err)
+            errors.append(f"Resend: {err or 'request failed'}")
 
     if not sent and brevo_key:
-        sender_name = "Mantria Projects"
-        sender_email = "noreply@mantriaiprojects.com"
+        sender_name = "vetan.ai HR"
+        sender_email = "noreply@vyasbuildcon.com"
         match = re.match(r"^(.*?)\s*<(.+)>$", raw_from)
         if match:
             sender_name = re.sub(r"^[\"']|[\"']$", "", match.group(1).strip())
@@ -243,11 +241,11 @@ async def send_mail(mail: dict) -> dict:
     if sent:
         result = {k: v for k, v in sent.items() if v is not None}
     elif any_provider:
-        # A provider was configured but failed: fall back to simulation so the outbox
-        # captures it and the user action still succeeds.
+        # A provider is configured but refused or failed: the user action still succeeds, the
+        # e-mail is kept in the outbox and reported as FAILED (not as sent or simulated).
         summary = " | ".join(errors) or "External provider failed"
-        print("[mailer] Provider delivery failed, falling back to outbox simulation:", summary)
-        result = {"delivered": False, "simulated": True, "error": f"Simulated (Provider failed: {summary})"}
+        print("[mailer] Delivery failed:", summary)
+        result = {"delivered": False, "simulated": False, "error": f"Not delivered: {summary}"}
 
     stored = {k: v for k, v in mail.items() if k != "attachments"}
     if mail.get("attachments"):
@@ -282,6 +280,30 @@ def _shell(title: str, body: str) -> str:
 <tr><td style="padding:28px;font-size:14px;line-height:1.6">{body}</td></tr>
 <tr><td style="padding:16px 28px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b">This is an automated message from the {c} HR team.</td></tr>
 </table></td></tr></table></body></html>"""
+
+
+async def send_notice_mail(recipients: list, subject: str, intro: str, rows: list,
+                           closing: str = "Open the HRMS to take action.") -> list:
+    """Send one email per recipient ({name, email}); returns [{email, delivered}]."""
+    table = "".join(
+        f'<tr><td style="padding:6px 10px;border:1px solid #e2e8f0;background:#f8fafc;width:170px">{esc(k)}</td>'
+        f'<td style="padding:6px 10px;border:1px solid #e2e8f0">{esc(v)}</td></tr>'
+        for k, v in rows if v not in (None, "")
+    )
+    text_rows = "\n".join(f"{k}: {v}" for k, v in rows if v not in (None, ""))
+    results, seen = [], set()
+    for r in recipients:
+        email = (r.get("email") or "").strip()
+        if not email or email.lower() in seen:
+            continue
+        seen.add(email.lower())
+        html = _shell(subject, f"<p>Hi {esc(r.get('name') or 'there')},</p><p>{esc(intro)}</p>"
+                               f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">{table}</table>'
+                               f"<p>{esc(closing)}</p>")
+        result = await send_mail({"to": email, "subject": subject, "html": html,
+                                  "text": f"Hi {r.get('name') or 'there'},\n\n{intro}\n\n{text_rows}\n\n{closing}"})
+        results.append({"email": email, "delivered": bool(result.get("delivered")), "simulated": bool(result.get("simulated"))})
+    return results
 
 
 MODE_LABEL = {"IN_PERSON": "In person", "VIDEO": "Video call", "PHONE": "Phone call"}

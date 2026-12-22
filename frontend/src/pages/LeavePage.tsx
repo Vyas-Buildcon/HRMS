@@ -4,6 +4,7 @@ import { leaveService, BalanceRow, LeaveRequestItem, LeaveSettings, LeaveType, Y
 import { employeeService } from '../services/employeeService';
 import { Employee } from '../types/employee';
 import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../utils/access';
+import { GatePassPanel } from '../components/leave/GatePassPanel';
 import { ChevronLeft, ChevronRight, Lock, Plus, Settings2, Users, X } from 'lucide-react';
 
 type Tab = 'mine' | 'approvals' | 'calendar' | 'all' | 'settings';
@@ -250,6 +251,7 @@ export const LeavePage: React.FC = () => {
               </div>
             ))}
           </div>
+          {(user?.employee?._id || (user as any)?.employeeId) && <GatePassPanel readOnly={readOnly} flash={flash} />}
           <div className="space-y-2">
             {mine.length === 0 ? <p className="text-xs text-slate-400 bg-white p-8 rounded-xl border border-slate-200 text-center">No leave applied yet.</p> : mine.map((r) => requestRow(r, false))}
           </div>

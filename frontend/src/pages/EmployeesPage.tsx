@@ -116,6 +116,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     probationMonths: 6,
     shift: 'Standard General (09:00 - 18:00)',
     location: '',
+    basicDa: 0,
+    hra: 0,
     annualSalary: 0,
   });
 
@@ -336,6 +338,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         probationMonths: 6,
         shift: 'Standard General (09:00 - 18:00)',
         location: locations[0]?.name || '',
+        basicDa: 0,
+        hra: 0,
         annualSalary: 0,
       });
       await fetchEmployees();
@@ -1356,17 +1360,41 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                   </div>
                 )}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR) *</label>
+                  <label className="block text-xs font-semibold text-slate-700">Basic + DA (₹ per year) *</label>
                   <input
                     type="number"
                     required
                     min="0"
                     step="1000"
-                    value={formData.annualSalary}
-                    onChange={(e) => setFormData({ ...formData, annualSalary: Number(e.target.value) })}
+                    value={formData.basicDa || ''}
+                    onChange={(e) => setFormData({ ...formData, basicDa: Number(e.target.value), annualSalary: Number(e.target.value) + Number(formData.hra || 0) })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="1200000"
+                    placeholder="600000"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">HRA (₹ per year) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="1000"
+                    value={formData.hra || ''}
+                    onChange={(e) => setFormData({ ...formData, hra: Number(e.target.value), annualSalary: Number(formData.basicDa || 0) + Number(e.target.value) })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
+                    placeholder="300000"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR)</label>
+                  <input
+                    type="text"
+                    readOnly
+                    tabIndex={-1}
+                    value={'₹ ' + (Number(formData.basicDa || 0) + Number(formData.hra || 0)).toLocaleString('en-IN')}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold tabular-nums text-slate-800"
+                  />
+                  <p className="mt-1 text-[10px] text-slate-500">Basic + DA plus HRA, worked out automatically.</p>
                 </div>
               </div>
 

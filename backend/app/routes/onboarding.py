@@ -327,6 +327,13 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
 @router.post("/onboarding/employees")
 async def onboarding_create_employee(request: Request, actor: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
+    result = await create_onboarding_employee(request, actor, body)
+    return JSONResponse({"success": True, **result}, status_code=201)
+
+
+async def create_onboarding_employee(request: Request, actor: dict, body: dict) -> dict:
+    """New joiner: login on the personal e-mail, employee record in the onboarding queue, invite sent.
+    Used by the onboarding queue API and by Recruitment > Convert to employee."""
     first_name = body.get("firstName")
     last_name = body.get("lastName")
     personal_email = body.get("personalEmail")
@@ -372,6 +379,22 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     salutation = js_str(body.get("salutation") or "").strip()
     if salutation and salutation not in SALUTATIONS:
         raise ApiError(400, f"Salutation must be one of {', '.join(SALUTATIONS)}.")
+
+    # Pay: Basic + DA and HRA (annual); the annual CTC is their sum
+    def _amount(key: str, label: str):
+        raw = body.get(key)
+        if raw in (None, ""):
+            return None
+        v = num(raw)
+        if not isinstance(v, (int, float)) or v != v or v < 0:
+            raise ApiError(400, f"{label} must be a positive number.")
+        return round(float(v), 2)
+    basic_da = _amount("basicDa", "Basic + DA")
+    hra = _amount("hra", "HRA")
+    if basic_da is not None and hra is not None:
+        annual_salary = round(basic_da + hra, 2)
+    else:
+        annual_salary = num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None
 
     code = js_str(employee_code).strip().upper()
     if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
@@ -421,7 +444,9 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "status": "PROBATION",
         "shift": js_str(body.get("shift") or "").strip() or "Standard General (09:00 - 18:00)",
         "location": js_str(location).strip(),
-        "annualSalary": num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None,
+        "basicDa": basic_da,
+        "hra": hra,
+        "annualSalary": annual_salary,
         # maker-checker: whoever creates an employee may not approve that employee's payroll
         "createdByUserId": actor["_id"],
         "createdByName": _reviewer_name(actor),
@@ -466,10 +491,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     })
 
     invite = await issue_invite(request, new_user, new_emp, actor, False)
-    return JSONResponse(
-        {"success": True, "employee": new_emp, "submissionId": sub["_id"], "loginEmail": email, "invite": invite},
-        status_code=201,
-    )
+    return {"employee": new_emp, "submissionId": sub["_id"], "loginEmail": email, "invite": invite}
 
 
 @router.post("/onboarding/employees/{employee_id}/resend-invite")

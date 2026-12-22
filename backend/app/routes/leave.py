@@ -818,7 +818,7 @@ async def year_end(request: Request, user: dict = Depends(require_role(*HR_ROLES
     """Carry forward (up to each type's limit), encash (up to the limit, paid through payroll) and
     lapse the rest; then reset entitlements for the new year. dryRun=true only previews."""
     b = await read_body(request)
-    dry = bool(b.get("dryRun"))
+    dry = b.get("dryRun") is not False  # only an explicit dryRun: false runs it; anything else previews
     payout_month = js_str(b.get("payoutMonth") or "")[:7] or today_str()[:7]
     if not dry and len(payout_month) != 7:
         raise ApiError(400, "Payout month must be YYYY-MM.")

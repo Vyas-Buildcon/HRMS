@@ -83,6 +83,9 @@ export interface Employee {
   avatarUrl?: string;
   bio?: string;
   annualSalary?: number;
+  /** Annual Basic + DA and HRA entered at onboarding; annualSalary is their sum */
+  basicDa?: number;
+  hra?: number;
   grade?: string;
   extension?: string;
   /** How much bank / statutory data the viewer gets: FULL, MASKED (e.g. auditors) or NONE (manager viewing a reportee). */

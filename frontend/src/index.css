@@ -223,3 +223,11 @@
   #payslip-print { position: absolute; left: 0; top: 0; width: 100%; }
   html, body { height: auto !important; overflow: visible !important; }
 }
+
+/* Pop-up forms: never taller or wider than the screen; a long form scrolls inside its box.
+   :where() keeps this at zero specificity, so a modal's own max-height / overflow classes still win. */
+:where(.fixed.inset-0.items-center) > :where(div, form, section) {
+  max-height: calc(100dvh - 2rem);
+  max-width: calc(100vw - 1.5rem);
+  overflow-y: auto;
+}

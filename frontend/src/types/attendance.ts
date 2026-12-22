@@ -27,6 +27,10 @@ export interface AttendanceRecord {
   extraDayCredit?: number;
   extraPayTier?: 'NONE' | 'HALF_DAY' | 'FULL_DAY' | 'ONE_AND_HALF_DAY';
   status: AttendanceStatus;
+  /** Late beyond the month's allowed late marks: the day counts as a half day. */
+  lateHalfDay?: boolean;
+  /** Gate pass hours (a monthly allowance to leave early) were used on this day. */
+  gatePass?: boolean;
   isRegularized?: boolean;
   regularizationReason?: string;
   regularizedBy?: string;

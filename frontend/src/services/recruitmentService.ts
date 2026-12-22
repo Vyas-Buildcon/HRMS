@@ -88,7 +88,7 @@ export const recruitmentService = {
     }),
   recordOfferResponse: (id: string, response: 'ACCEPTED' | 'DECLINED', comment?: string) =>
     post<{ success: boolean; candidate: JobCandidate }>(`/recruitment/candidates/${id}/offer/respond`, { response, comment }),
-  convertToEmployee: (id: string, data: Record<string, string>) =>
+  convertToEmployee: (id: string, data: Record<string, unknown>) =>
     post<{ success: boolean; candidate: JobCandidate; message: string }>(`/recruitment/candidates/${id}/convert-to-employee`, data),
   reject: (id: string, reason: string, notifyCandidate: boolean) =>
     post<{ success: boolean; candidate: JobCandidate; message: string }>(`/recruitment/candidates/${id}/reject`, {

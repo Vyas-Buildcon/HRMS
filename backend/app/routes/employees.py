@@ -222,6 +222,16 @@ def _validate_common(body: dict, errors: list, clean: dict) -> None:
             errors.append("Annual salary must be a positive number.")
         else:
             clean["annualSalary"] = v
+    # Basic + DA and HRA (annual): when given, the annual CTC is their sum
+    for key, label in (("basicDa", "Basic + DA"), ("hra", "HRA")):
+        if key in body and body[key] not in (None, ""):
+            v = num(body[key])
+            if not is_finite_number(v) or v < 0:
+                errors.append(f"{label} must be a positive number.")
+            else:
+                clean[key] = round(v, 2)
+    if "basicDa" in clean and "hra" in clean:
+        clean["annualSalary"] = round(clean["basicDa"] + clean["hra"], 2)
     if "panNumber" in body and _text(body["panNumber"]):
         v = _norm_pan(body["panNumber"])
         if not PAN_RE.match(v):
@@ -354,6 +364,8 @@ def _create_records(actor: dict, clean: dict) -> tuple:
         "probationEndDate": clean.get("probationEndDate") or add_months_date(joining_date, probation_months or 0),
         "shift": clean.get("shift") or "Standard General (09:00 - 18:00)",
         "location": clean.get("location") or _default_location(),
+        "basicDa": clean.get("basicDa"),
+        "hra": clean.get("hra"),
         "annualSalary": clean.get("annualSalary"),
         "statutory": statutory,
     }

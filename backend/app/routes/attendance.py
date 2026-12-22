@@ -72,7 +72,8 @@ async def list_attendance(
         "totalExtraDayCredit": _round2(sum(r.get("extraDayCredit") or 0 for r in records)),
         "totalWorkedHours": _round2(sum(r.get("effectiveWorkingHours") or 0 for r in records)),
     }
-    return {"records": records, "stats": stats, "userRole": user.get("role")}
+    from app.routes.attendance_mgmt import flag_late_half_days
+    return {"records": flag_late_half_days(records), "stats": stats, "userRole": user.get("role")}
 
 
 @router.post("/attendance/check-in")
@@ -85,7 +86,7 @@ async def check_in(request: Request, user: dict = Depends(require_auth)):
     location = body.get("location")
     location_text = _location_text(location)
     geo = location if is_valid_fix(location) else None
-    from app.routes.attendance_mgmt import mark_timing, require_unlocked, settings as att_settings
+    from app.routes.attendance_mgmt import late_days, mark_timing, require_unlocked, settings as att_settings
     require_unlocked(today_str())
     emp = db_store.employees.get(emp_id) or {}
     outside = None
@@ -115,15 +116,29 @@ async def check_in(request: Request, user: dict = Depends(require_auth)):
             f" You are {js_round((distance or 0) * 1000)} m from the office (within {js_str(OFFICE_RADIUS_KM * 1000)} m)"
             " - marked Work From Office."
         )
+    elif record.get("workMode") == "WORK_FROM_HOME" and distance is None:
+        # no usable GPS fix (location blocked or unavailable): say so instead of quoting a distance
+        mode_text = " Your location could not be read, so the day is marked Work From Home. Allow location access to be marked in office."
     elif record.get("workMode") == "WORK_FROM_HOME":
         mode_text = (
-            f" You are {(distance if distance is not None else 0):.2f} km from the office (outside {js_str(OFFICE_RADIUS_KM)} km)"
+            f" You are {distance:.2f} km from the office (outside {js_str(OFFICE_RADIUS_KM)} km)"
             " - marked Work From Home."
         )
     else:
         mode_text = ""
 
-    return {"success": True, "message": f"Checked in successfully at {s(record.get('checkInTime'))}.{mode_text}", "record": record}
+    late_text = ""
+    if record.get("isLate"):
+        month = record["date"][:7]
+        count = len(late_days(emp, [r for r in db_store.attendanceRecords.values()
+                                    if r.get("employeeId") == emp_id and (r.get("date") or "").startswith(month)])) if emp else 0
+        allowed = int(att_settings()["lateMarksAllowed"])
+        if count > allowed:
+            late_text = f" This is late mark {count} this month; only {allowed} are allowed, so today counts as a half day."
+        elif count:
+            late_text = f" This is late mark {count} of the {allowed} allowed this month."
+
+    return {"success": True, "message": f"Checked in successfully at {s(record.get('checkInTime'))}.{mode_text}{late_text}", "record": record}
 
 
 @router.post("/attendance/check-out")
@@ -204,6 +219,8 @@ async def regularize(record_id: str, request: Request, user: dict = Depends(requ
     )
     if not updated:
         raise ApiError(404, "Attendance record not found.")
+    if truthy(body.get("status")):
+        updated["isLate"] = updated.get("status") == "LATE"  # HR's decision also removes (or sets) the late mark
 
     audit(user, "ATTENDANCE_REGULARIZED", "ATTENDANCE", "AttendanceRecord", record_id, {
         "reason": js_str(reason).strip(),
@@ -223,8 +240,11 @@ def _assign_shift(employee_ids: list, shift: dict) -> None:
 
 
 @router.get("/shifts")
-async def list_shifts(_: dict = Depends(require_auth)):
-    return {"shifts": db_store.get_shifts()}
+async def list_shifts(user: dict = Depends(require_auth)):
+    shifts = db_store.get_shifts()
+    if user.get("role") == "EMPLOYEE":  # timings only, not who works them
+        shifts = [{k: v for k, v in sh.items() if k not in ("assignedEmployees", "assignedEmployeeIds")} for sh in shifts]
+    return {"shifts": shifts}
 
 
 @router.post("/shifts")

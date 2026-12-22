@@ -1020,7 +1020,8 @@ async def offer_response(cand_id: str, request: Request, user: dict = Depends(re
 
 @router.post("/recruitment/candidates/{cand_id}/convert-to-employee")
 async def convert_to_employee(cand_id: str, request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
-    from app.routes.employees import _create_records, _identity_index, _validate_new  # avoids a circular import
+    from app.routes.employees import _next_employee_code
+    from app.routes.onboarding import create_onboarding_employee  # avoids a circular import
 
     cand = _candidate_or_404(cand_id)
     if cand.get("employeeId"):
@@ -1031,32 +1032,21 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
     job = modules_store.jobOpenings.get(cand.get("jobId")) or {}
     b = await read_body(request)
 
+    # Same form as a new joiner in the onboarding queue; anything HR leaves out comes from the candidate / offer.
+    # PAN, Aadhaar, bank and the rest are filled in by the new joiner in self-onboarding.
     parts = (cand.get("fullName") or "").strip().split()
     first, last = (parts[0], " ".join(parts[1:])) if len(parts) > 1 else ((parts[0] if parts else ""), "-")
-    locs = {(loc.get("name") or "").lower() for loc in db_store.locations.values()}
-    payload = {
-        "firstName": b.get("firstName") or first,
-        "lastName": b.get("lastName") or last,
-        "workEmail": b.get("workEmail"),
-        "personalEmail": cand.get("email"),
-        "phone": b.get("phone") or cand.get("phone"),
-        "department": b.get("department") or job.get("department"),
-        "designation": b.get("designation") or offer.get("designation") or cand.get("jobTitle"),
-        "joiningDate": b.get("joiningDate") or offer.get("joiningDate"),
-        "employmentType": job.get("type") or "FULL_TIME",
+    defaults = {
+        "firstName": first, "lastName": last, "personalEmail": cand.get("email"), "phone": cand.get("phone"),
+        "department": job.get("department"), "designation": offer.get("designation") or cand.get("jobTitle"),
+        "joiningDate": offer.get("joiningDate"), "employeeCode": _next_employee_code(),
+        "employmentType": (job.get("type") or "FULL_TIME").upper().replace("-", "_").replace(" ", "_"),
+        "location": offer.get("location"), "reportingManagerId": job.get("hiringManagerId"),
         "annualSalary": offer.get("annualCtc"),
-        "reportingManagerId": b.get("reportingManagerId") or job.get("hiringManagerId"),
-        "location": b.get("location") or (offer.get("location") if (offer.get("location") or "").lower() in locs else None),
-        "panNumber": b.get("panNumber"),
-        "aadhaarNumber": b.get("aadhaarNumber"),
-        "grade": b.get("grade"),
     }
-    payload = {k: v for k, v in payload.items() if v not in (None, "")}
-    clean, errors = _validate_new(payload, _identity_index())
-    if errors:
-        raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the highlighted fields.", errors=errors)
-
-    new_user, new_emp, _ = _create_records(user, clean)
+    body = {**defaults, **{k: v for k, v in b.items() if v not in (None, "")}}
+    result = await create_onboarding_employee(request, user, body)
+    new_emp, invite = result["employee"], result["invite"]
     cand.update({"stage": "HIRED", "employeeId": new_emp["_id"], "employeeCode": new_emp["employeeCode"], "hiredAt": now_iso()})
     offer["status"] = "JOINED"
     for ref in modules_store.referrals.values():
@@ -1066,9 +1056,9 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
     audit(user, "CANDIDATE_HIRED", "RECRUITMENT", "Candidate", cand_id, {
         "candidate": cand.get("fullName"), "employeeCode": new_emp["employeeCode"], "employeeId": new_emp["_id"],
     })
-    invite = await issue_invite(request, new_user, new_emp, user, False)
     return {"success": True, "candidate": _present_candidate(user, cand), "employee": new_emp, "invite": invite,
-            "message": f"{cand.get('fullName')} is now employee {new_emp['employeeCode']}. Onboarding invite sent to {invite.get('sentTo')}."}
+            "message": f"{cand.get('fullName')} is now employee {new_emp['employeeCode']} and is in the onboarding queue. "
+                       f"Onboarding invite sent to {invite.get('sentTo')}."}
 
 
 # ------------------------------------------------------------ reject / archive
