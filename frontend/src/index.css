@@ -189,6 +189,33 @@
     scrollbar-width: none;  /* Firefox */
   }
 }
+
+/* ------------------------------------------------------------------ phones and small tablets
+   Most pages were laid out for desktop. These rules keep them usable on a phone without
+   rewriting every page: wide tables scroll sideways inside their card, multi-column grids
+   collapse, header rows wrap, and form fields are 16px so iOS does not zoom on focus. */
+@media (max-width: 767px) {
+  body { overflow-x: clip; }
+  main table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  main .flex.justify-between { flex-wrap: wrap; }
+  /* rows of buttons / dropdowns (toolbars, filters, tabs) wrap instead of running off the screen */
+  main .flex:not(.flex-col):has(> button ~ button, > select ~ button, > button ~ select, > div > select ~ button, > a ~ a) { flex-wrap: wrap; }
+  main .flex > div:has(> select) { flex-wrap: wrap; }
+  main h1 { font-size: 1.25rem; line-height: 1.75rem; }
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea { font-size: 16px; }
+}
+@media (max-width: 639px) {
+  main .grid-cols-3, main .grid-cols-4, main .grid-cols-5, main .grid-cols-6, main .grid-cols-7, main .grid-cols-8, main .grid-cols-12,
+  .fixed .grid-cols-3, .fixed .grid-cols-4, .fixed .grid-cols-5, .fixed .grid-cols-6 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  main .grid-cols-2:has(> div > label), .fixed .grid-cols-2:has(> div > label) { grid-template-columns: minmax(0, 1fr); }
+  main .col-span-2, main .col-span-3, main .col-span-4, main .col-span-5, main .col-span-6, main .col-span-8, main .col-span-12,
+  .fixed .col-span-2, .fixed .col-span-3, .fixed .col-span-4 { grid-column: 1 / -1; }
+  main [class*='min-w-['] { min-width: 0; }
+}
 
 @media print {
   body * { visibility: hidden; }

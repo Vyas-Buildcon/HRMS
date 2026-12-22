@@ -25,6 +25,7 @@ from app.stores.invite_store import INVITE_TTL_HOURS, invite_store
 from app.utils.jsutil import now_iso, now_ms, rand_base36
 
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+SALUTATIONS = ("Mr.", "Ms.", "Mrs.", "Miss", "Dr.", "Prof.", "Mx.")
 PASSWORD_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,}$")
 _TOKEN_RE = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 
@@ -161,7 +162,8 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
 
     setup_link = f"{get_app_base_url(request)}/setup-password?token={raw_token}"
     personal = str(emp.get("personalEmail") or "").strip()
-    sent_to = personal if EMAIL_RE.match(personal) else user.get("email")
+    from app.services.mailer import preferred_address
+    sent_to = preferred_address(personal if EMAIL_RE.match(personal) else user.get("email"))
 
     mail = build_onboarding_invite_email({
         "firstName": user.get("firstName"),

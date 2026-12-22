@@ -412,7 +412,8 @@ async def contact_manager(request: Request, user: dict = Depends(require_auth)):
     body = await read_body(request)
     # The address comes from the manager's employee record, never from the browser.
     manager = db_store.employees.get(js_str(body.get("managerEmployeeId") or ""))
-    manager_email = (manager or {}).get("workEmail")
+    manager_login = db_store.users.get((manager or {}).get("userId") or "") or {}
+    manager_email = (manager or {}).get("workEmail") or manager_login.get("email")
     manager_name = f"{manager.get('firstName', '')} {manager.get('lastName', '')}".strip() if manager else None
     message = body.get("message")
     if not manager:

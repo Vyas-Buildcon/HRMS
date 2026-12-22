@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse } from '../types/employee';
+import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse, SALUTATIONS, ENDED_STATUSES } from '../types/employee';
 import { canWriteMaster, canViewAllEmployees, apiErrorMessages } from '../utils/access';
 import { Shift } from '../types/attendance';
 import { employeeService } from '../services/employeeService';
@@ -65,7 +65,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
-  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
+  const [selectedStatus, setSelectedStatus] = useState<'CURRENT' | 'DELETED'>('CURRENT');
   const [selectedJobType, setSelectedJobType] = useState<string>('ALL');
 
   const getJobTypeBadge = (type?: string) => {
@@ -95,11 +95,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string; personalEmail?: string } | null>(null);
+  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string } | null>(null);
   const [formData, setFormData] = useState({
+    salutation: '',
     firstName: '',
     lastName: '',
-    workEmail: '',
     personalEmail: '',
     phone: '',
     panNumber: '',
@@ -308,19 +308,18 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
     setIsSubmitting(true);
     try {
-      const email = formData.workEmail.trim().toLowerCase();
+      const email = formData.personalEmail.trim().toLowerCase();
       const name = `${formData.firstName} ${formData.lastName}`;
       await employeeService.createEmployee({ ...formData, panNumber: pan, aadhaarNumber: aadhaar });
       setIsAddModalOpen(false);
       setNewHireNotice({
         name,
         email,
-        personalEmail: formData.personalEmail.trim().toLowerCase(),
       });
       setFormData({
+        salutation: '',
         firstName: '',
         lastName: '',
-        workEmail: '',
         personalEmail: '',
         phone: '',
         panNumber: '',
@@ -373,16 +372,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     setImportFile(null);
     setImportResult(null);
     setImportError(null);
-  };
-
-  const handleDeactivate = async (empId: string, currentStatus: string) => {
-    if (!confirm('Are you sure you want to deactivate this employee account?')) return;
-    try {
-      await employeeService.setEmployeeStatus(empId, currentStatus === 'ACTIVE' ? 'TERMINATED' : 'ACTIVE', false);
-      await fetchEmployees();
-    } catch (err: any) {
-      alert(err.message || 'Error updating status');
-    }
   };
 
   const probationAlerts = useMemo(() => {
@@ -438,9 +427,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     }
   };
 
-  const handleStatusChange = async (empId: string, newStatus: string) => {
+  /** Delete hides the employee and switches their login off; payroll and audit history are kept. Restore undoes it. */
+  const handleStatusChange = async (emp: Employee, choice: 'ACTIVE' | 'DELETE') => {
+    const name = `${emp.firstName} ${emp.lastName}`;
+    if (choice === 'DELETE' && !confirm(`Delete ${name}? They disappear from the directory and can no longer sign in. Their payroll and audit history is kept, and you can restore them from the "Deleted" list.`)) return;
     try {
-      await employeeService.setEmployeeStatus(empId, newStatus);
+      if (choice === 'DELETE') await employeeService.setEmployeeStatus(emp._id, 'INACTIVE', false);
+      else await employeeService.setEmployeeStatus(emp._id, 'ACTIVE', true);
       await fetchEmployees();
     } catch (err: any) {
       alert(err.message || 'Error updating status');
@@ -449,11 +442,22 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
   const getStatusBadge = (emp: Employee) => {
     const status = emp.status;
-    if (status === 'PERMANENT' || status === 'ACTIVE') {
+    if (status === 'EXITED') {
+      return <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-full">Exited</span>;
+    }
+    if (ENDED_STATUSES.includes(status)) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-full">
+          <X className="w-3.5 h-3.5 text-rose-500" />
+          Deleted
+        </span>
+      );
+    }
+    if (status !== 'PROBATION') {
       return (
         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
           <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-          Permanent
+          Active
         </span>
       );
     }
@@ -461,18 +465,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
       const pInfo = getProbationDetails(emp);
       return (
         <div className="space-y-1">
-          <span className={`inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-full border ${
-            pInfo.isOverdue
-              ? 'text-rose-800 bg-rose-50 border-rose-300'
-              : pInfo.isExpiringSoon
-              ? 'text-amber-900 bg-amber-100 border-amber-300'
-              : 'text-amber-800 bg-amber-50 border-amber-200'
-          }`}>
-            <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            Probation ({pInfo.months} mo)
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+            <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            Active
           </span>
-          <span className="text-[10px] text-slate-500 block font-mono">
-            Ends: {formatProbationDate(pInfo.endDate)}
+          <span className={`text-[10px] block font-mono ${pInfo.isOverdue ? 'text-rose-700' : pInfo.isExpiringSoon ? 'text-amber-800' : 'text-slate-500'}`}>
+            Probation ({pInfo.months} mo) ends {formatProbationDate(pInfo.endDate)}
             {pInfo.isOverdue ? (
               <strong className="text-rose-600 ml-1 font-bold">(Overdue {Math.abs(pInfo.daysRemaining)}d)</strong>
             ) : pInfo.isExpiringSoon ? (
@@ -589,18 +587,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
           <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Work Email (Login ID)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Login ID (personal email)</span>
               <p className="font-mono font-bold text-slate-900 select-all">{newHireNotice.email}</p>
             </div>
-            {newHireNotice.personalEmail && (
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Personal Email</span>
-                <p className="font-mono font-semibold text-slate-800 select-all">{newHireNotice.personalEmail}</p>
-              </div>
-            )}
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Secure password setup link emailed to employee</p>
+              <p className="text-xs text-slate-700">Password setup link emailed to this address</p>
             </div>
             <div className="text-right">
               <span className="text-[10px] text-slate-500 block">Status: Awaiting First Sign-in</span>
@@ -742,14 +734,11 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
             <span className="font-semibold">Status:</span>
             <select
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={(e) => setSelectedStatus(e.target.value as 'CURRENT' | 'DELETED')}
               className="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700 focus:outline-none font-medium"
             >
-              <option value="ALL">All Statuses</option>
-              <option value="PROBATION">Probation</option>
-              <option value="PERMANENT">Permanent</option>
-              <option value="TEMPORARY">Temporary</option>
-              <option value="TERMINATED">Deactivated</option>
+              <option value="CURRENT">Active</option>
+              <option value="DELETED">Deleted</option>
             </select>
           </div>
 
@@ -980,16 +969,15 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                           View Profile
                         </button>
 
-                        {isMasterWriter && (
+                        {isMasterWriter && emp.status !== 'EXITED' && (
                           <select
-                            value={emp.status === 'ACTIVE' ? 'PERMANENT' : emp.status}
-                            onChange={(e) => handleStatusChange(emp._id, e.target.value)}
+                            aria-label={`Status of ${emp.firstName} ${emp.lastName}`}
+                            value={ENDED_STATUSES.includes(emp.status) ? 'DELETE' : 'ACTIVE'}
+                            onChange={(e) => handleStatusChange(emp, e.target.value as 'ACTIVE' | 'DELETE')}
                             className="text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-700 focus:outline-none cursor-pointer"
                           >
-                            <option value="PROBATION">Probation</option>
-                            <option value="PERMANENT">Permanent</option>
-                            <option value="TEMPORARY">Temporary</option>
-                            <option value="TERMINATED">Deactivated</option>
+                            <option value="ACTIVE">Active</option>
+                            <option value="DELETE">Delete</option>
                           </select>
                         )}
                       </div>
@@ -1034,7 +1022,18 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-[5.5rem_1fr_1fr] gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Salutation</label>
+                  <select
+                    value={formData.salutation}
+                    onChange={(e) => setFormData({ ...formData, salutation: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs bg-white"
+                  >
+                    <option value="">—</option>
+                    {SALUTATIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">First Name *</label>
                   <input
@@ -1059,20 +1058,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={formData.workEmail}
-                    onChange={(e) => setFormData({ ...formData, workEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="rohan.verma@vetan.ai"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address *</label>
+                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address * (login)</label>
                   <input
                     type="email"
                     required
@@ -1082,6 +1070,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     placeholder="rohan.verma@gmail.com"
                   />
                 </div>
+                <p className="text-[11px] text-slate-500 -mt-1">The onboarding link goes here and this is the login. The employee adds their work email later in My Profile; from then on all emails go to the work email.</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

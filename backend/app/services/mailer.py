@@ -1,7 +1,7 @@
 """
 Outgoing e-mail for the HRMS (interview invitations, offer letters, onboarding invites).
 
-Providers are tried in order: Resend -> Brevo -> SMTP (see .env.example). If none is
+Providers are tried in order: Resend -> Brevo -> SMTP (see the project's .env). If none is
 configured, the mail is not lost: it is written to the in-memory outbox and the API tells
 the UI that it was only "simulated", so nothing is silently pretended to be delivered.
 """
@@ -92,12 +92,27 @@ def _smtp_send(host: str, port: int, secure: bool, user: str, password: str, fro
     return msg["Message-ID"]
 
 
+def preferred_address(to):
+    """Once an employee has a work e-mail, everything addressed to them (their login or personal
+    e-mail) goes to the work e-mail instead. Other addresses, such as candidates', are unchanged."""
+    if not isinstance(to, str) or "@" not in to:
+        return to
+    from app.stores.db_store import db_store  # local: the store is loaded after this module
+    clean = to.strip().lower()
+    login_ids = {u["_id"] for u in db_store.users.values() if (u.get("email") or "").strip().lower() == clean}
+    for e in db_store.employees.values():
+        work = (e.get("workEmail") or "").strip()
+        if work and "@" in work and (e.get("userId") in login_ids or (e.get("personalEmail") or "").strip().lower() == clean):
+            return work
+    return to
+
+
 async def send_mail(mail: dict) -> dict:
     """mail: {to, subject, html, text, cc?}. Returns {delivered, simulated, messageId?, error?}."""
     mail_id = f"mail_{now_ms()}_{rand_int(1000)}"
     result = {"delivered": False, "simulated": True, "error": "Email simulated in outbox"}
 
-    to = mail.get("to")
+    to = preferred_address(mail.get("to"))
     if not to or not isinstance(to, str) or "@" not in to or "." not in to:
         return {"delivered": False, "simulated": True, "error": "Invalid recipient email address provided."}
 

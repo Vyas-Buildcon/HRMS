@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { Role } from '../../types/auth';
-import { Bell, LogOut, ChevronDown, UserCircle } from 'lucide-react';
+import { Bell, LogOut, ChevronDown, UserCircle, Menu } from 'lucide-react';
 import { VetanLogo } from '../common/anusyuti_logo';
 
 interface NavbarProps {
@@ -76,9 +76,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header className="h-16 bg-primary border-b border-white/10 sticky top-0 z-30 px-6 flex items-center justify-between text-white">
+    <header className="h-16 bg-primary border-b border-white/10 sticky top-0 z-40 px-3 sm:px-6 flex items-center justify-between gap-2 text-white">
       {/* Zone 1: Logo (toggles sidebar) & Current Breadcrumb */}
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+        <button
+          type="button"
+          onClick={onToggleSidebar}
+          aria-label={isSidebarOpen ? 'Close menu' : 'Open menu'}
+          className="lg:hidden p-2 -ml-1 rounded-lg text-white hover:bg-white/10 cursor-pointer"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -86,7 +94,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           title={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
           className="flex items-center gap-3 group cursor-pointer focus:outline-none"
         >
-          <div className="bg-white px-3 py-1.5 rounded-xl shadow-md border border-slate-200/90 flex items-center justify-center group-hover:ring-2 group-hover:ring-accent transition">
+          <div className="bg-white px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl shadow-md max-w-[8.5rem] sm:max-w-none border border-slate-200/90 flex items-center justify-center group-hover:ring-2 group-hover:ring-accent transition">
             <VetanLogo size="sm" variant="horizontal" theme="light" />
           </div>
         </button>
@@ -97,7 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
 
       {/* Zone 3: Actions (Notifications, Profile) */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-1 sm:gap-3 shrink-0">
         <button
           onClick={onOpenNotifications}
           className="relative p-2 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
@@ -109,7 +117,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           )}
         </button>
 
-        <div className="h-4 w-[1px] bg-slate-500" />
+        <div className="h-4 w-[1px] bg-slate-500 hidden sm:block" />
 
         <div className="relative">
           <button
@@ -137,7 +145,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
 
           {isProfileOpen && (
-            <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-2xl border border-slate-200 py-3 z-50 text-slate-900 animate-in fade-in zoom-in-95 duration-150">
+            <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] bg-white rounded-2xl shadow-2xl border border-slate-200 py-3 z-50 text-slate-900 animate-in fade-in zoom-in-95 duration-150">
               <div className="px-4 py-2.5 border-b border-slate-100">
                 <p className="text-sm font-bold text-slate-900">
                   {user?.firstName} {user?.lastName}

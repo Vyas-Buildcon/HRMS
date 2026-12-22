@@ -6,7 +6,7 @@ import { attendanceService } from '../services/attendanceService';
 import { request } from '../services/api';
 import { canWrite } from '../utils/access';
 import { OnboardingQueueItem, OnboardingQueueStats, SectionReview } from '../types/onboardingQueue';
-import { Department, Designation } from '../types/employee';
+import { Department, Designation, SALUTATIONS } from '../types/employee';
 import { Shift } from '../types/attendance';
 import {
   UserPlus,
@@ -97,7 +97,7 @@ export const OnboardingQueuePage: React.FC = () => {
   const [sectionActionLoading, setSectionActionLoading] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
-  const [createdNotice, setCreatedNotice] = useState<{ name: string; email: string; personalEmail?: string } | null>(null);
+  const [createdNotice, setCreatedNotice] = useState<{ name: string; email: string } | null>(null);
 
   // Approval Confirmation Box state (when all 8 sections are cleared)
   const [confirmApproveSub, setConfirmApproveSub] = useState<OnboardingQueueItem | null>(null);
@@ -112,9 +112,9 @@ export const OnboardingQueuePage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [addFormError, setAddFormError] = useState<string | null>(null);
   const [addFormData, setAddFormData] = useState({
+    salutation: '',
     firstName: '',
     lastName: '',
-    workEmail: '',
     personalEmail: '',
     phone: '',
     employeeCode: '',
@@ -328,13 +328,12 @@ export const OnboardingQueuePage: React.FC = () => {
       setIsAddModalOpen(false);
       setCreatedNotice({
         name: `${addFormData.firstName} ${addFormData.lastName}`,
-        email: addFormData.workEmail.trim().toLowerCase(),
-        personalEmail: addFormData.personalEmail.trim().toLowerCase(),
+        email: addFormData.personalEmail.trim().toLowerCase(),
       });
       setAddFormData({
+        salutation: '',
         firstName: '',
         lastName: '',
-        workEmail: '',
         personalEmail: '',
         phone: '',
         employeeCode: '',
@@ -361,7 +360,8 @@ export const OnboardingQueuePage: React.FC = () => {
       (item.employeeName && item.employeeName.toLowerCase().includes(q)) ||
       (item.employeeCode && item.employeeCode.toLowerCase().includes(q)) ||
       (item.department && item.department.toLowerCase().includes(q)) ||
-      (item.workEmail && item.workEmail.toLowerCase().includes(q));
+      (item.workEmail && item.workEmail.toLowerCase().includes(q)) ||
+      (item.personalEmail && item.personalEmail.toLowerCase().includes(q));
     return matchesStatus && matchesSearch;
   });
 
@@ -436,18 +436,12 @@ export const OnboardingQueuePage: React.FC = () => {
 
           <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Work Email (Login ID)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Login ID (personal email)</span>
               <p className="font-mono font-bold text-slate-900 select-all">{createdNotice.email}</p>
             </div>
-            {createdNotice.personalEmail && (
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Personal Email</span>
-                <p className="font-mono font-semibold text-slate-800 select-all">{createdNotice.personalEmail}</p>
-              </div>
-            )}
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Secure password setup link emailed to employee</p>
+              <p className="text-xs text-slate-700">Password setup link emailed to this address</p>
             </div>
             <div className="text-right">
               <span className="text-[10px] text-slate-500 block">Status: In Progress</span>
@@ -587,7 +581,7 @@ export const OnboardingQueuePage: React.FC = () => {
                       <span>·</span>
                       <span>{item.department}</span>
                       <span>·</span>
-                      <span className="font-mono">{item.workEmail}</span>
+                      <span className="font-mono">{item.workEmail || item.personalEmail}</span>
                     </div>
 
                     {item.rejectionRemarks && item.status === 'NEEDS_CORRECTION' && (
@@ -917,7 +911,18 @@ export const OnboardingQueuePage: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-[5.5rem_1fr_1fr] gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Salutation</label>
+                  <select
+                    value={addFormData.salutation}
+                    onChange={(e) => setAddFormData({ ...addFormData, salutation: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs bg-white"
+                  >
+                    <option value="">—</option>
+                    {SALUTATIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">First Name *</label>
                   <input
@@ -942,20 +947,9 @@ export const OnboardingQueuePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={addFormData.workEmail}
-                    onChange={(e) => setAddFormData({ ...addFormData, workEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="ananya.sharma@vetan.ai"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address *</label>
+                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address * (login)</label>
                   <input
                     type="email"
                     required
@@ -965,6 +959,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     placeholder="ananya.sharma@gmail.com"
                   />
                 </div>
+                <p className="text-[11px] text-slate-500 -mt-1">The onboarding link goes here and this is the login. The employee adds their work email later in My Profile; from then on all emails go to the work email.</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -986,7 +981,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     value={addFormData.employeeCode}
                     onChange={(e) => setAddFormData({ ...addFormData, employeeCode: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                    placeholder="e.g. EMP-003"
+                    placeholder="e.g. RVG-003"
                   />
                 </div>
               </div>
@@ -1383,7 +1378,7 @@ export const OnboardingQueuePage: React.FC = () => {
                 <div>
                   <p className="font-bold">Single Email Notification Guarantee:</p>
                   <p className="mt-0.5">
-                    <strong>Only 1 email</strong> will be sent to <strong>{selectedSub.personalEmail || selectedSub.workEmail}</strong> containing all review points across all flagged sections. Once sent, the employee will be unlocked to edit the required sections.
+                    <strong>Only 1 email</strong> will be sent to <strong>{selectedSub.workEmail || selectedSub.personalEmail}</strong> containing all review points across all flagged sections. Once sent, the employee will be unlocked to edit the required sections.
                   </p>
                 </div>
               </div>
@@ -1426,7 +1421,7 @@ export const OnboardingQueuePage: React.FC = () => {
 
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
               <span className="text-[11px] text-slate-500">
-                Will notify {selectedSub.personalEmail || selectedSub.workEmail}
+                Will notify {selectedSub.workEmail || selectedSub.personalEmail}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -1733,12 +1728,13 @@ const ProfileDossier: React.FC<{
             onRequestRevision={onRequestRevision}
             isLoading={loadingKey === 'core'}
           >
+            <DossierItem label="Salutation" value={core.salutation || '—'} />
             <DossierItem label="First Name" value={core.firstName} />
             <DossierItem label="Middle Name" value={core.middleName} />
             <DossierItem label="Last Name" value={core.lastName} />
             <DossierItem
               label="Full Name"
-              value={[core.firstName, core.middleName, core.lastName].filter(Boolean).join(' ') || sub.employeeName}
+              value={[core.salutation, core.firstName, core.middleName, core.lastName].filter(Boolean).join(' ') || sub.employeeName}
             />
             <DossierItem
               label="Date of Birth / Gender"
@@ -1747,7 +1743,7 @@ const ProfileDossier: React.FC<{
             <DossierItem label="Phone Number" value={core.phone || sub.phone} mono />
             <DossierItem label="Alternate Number" value={core.alternatePhone} mono />
             <DossierItem label="Personal Email" value={core.personalEmail || sub.personalEmail} mono />
-            <DossierItem label="Work Email" value={sub.workEmail} mono />
+            <DossierItem label="Work Email" value={sub.workEmail || 'Not added yet'} mono />
             <DossierItem label="Current Address" value={fmtAddress(core.currentAddress) || sd.address?.current} wide />
             <DossierItem
               label="Permanent Address"

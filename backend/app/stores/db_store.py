@@ -43,7 +43,7 @@ def set_or_drop(doc: dict, key: str, value) -> None:
 
 
 def _bootstrap_accounts() -> dict:
-    """Initial logins configured in the environment (backend/.env), keyed by e-mail.
+    """Initial logins configured in the environment (the project's .env), keyed by e-mail.
 
     Each one is created the first time it signs in, if no user with that e-mail exists yet.
     """
@@ -87,6 +87,10 @@ class DbStore:
         for u in self.users.values():
             if u.get("email") and u["email"].strip().lower() == clean:
                 return u
+        # The work e-mail an employee added later also signs them in
+        for e in self.employees.values():
+            if (e.get("workEmail") or "").strip().lower() == clean and e.get("userId") in self.users:
+                return self.users[e["userId"]]
 
         cfg = _bootstrap_accounts().get(clean)
         return self._provision_bootstrap_user(clean, cfg) if cfg else None
@@ -176,7 +180,12 @@ class DbStore:
         if department and department != "ALL":
             dept = department.lower()
             items = [e for e in items if dept in (e.get("department") or "").lower()]
-        if status and status != "ALL":
+        ended = ("TERMINATED", "EXITED", "INACTIVE")
+        if status == "CURRENT":
+            items = [e for e in items if e.get("status") not in ended]
+        elif status == "DELETED":
+            items = [e for e in items if e.get("status") in ended]
+        elif status and status != "ALL":
             items = [e for e in items if e.get("status") == status]
         if search:
             q = search.lower()
@@ -186,6 +195,7 @@ class DbStore:
                 or q in (e.get("lastName") or "").lower()
                 or q in (e.get("employeeCode") or "").lower()
                 or q in (e.get("workEmail") or "").lower()
+                or q in (e.get("personalEmail") or "").lower()
                 or q in (e.get("designation") or "").lower()
             ]
         return items

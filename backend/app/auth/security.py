@@ -65,7 +65,7 @@ def require_auth(request: Request) -> dict:
     if not user or not user.get("isActive"):
         raise ApiError(401, "User not found or account deactivated.")
     emp = db_store.employees.get(user.get("employeeId") or "") or {}
-    if emp.get("status") in ("EXITED", "TERMINATED"):
+    if emp.get("status") in ("EXITED", "TERMINATED", "INACTIVE"):
         raise ApiError(401, "Your access ended on your last working day.")
     if user.get("mustChangePassword") and "/auth/" not in request.url.path:
         raise ApiError(403, "Your password has expired. Change it to continue.", code="PASSWORD_EXPIRED")

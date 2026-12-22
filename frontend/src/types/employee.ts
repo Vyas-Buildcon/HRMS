@@ -1,5 +1,5 @@
 export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERN';
-export type EmploymentStatus = 'PERMANENT' | 'PROBATION' | 'TEMPORARY' | 'ACTIVE' | 'NOTICE' | 'TERMINATED' | 'ON_LEAVE';
+export type EmploymentStatus = 'PERMANENT' | 'PROBATION' | 'TEMPORARY' | 'ACTIVE' | 'NOTICE' | 'TERMINATED' | 'ON_LEAVE' | 'EXITED' | 'INACTIVE';
 
 export interface Address {
   line: string;
@@ -37,11 +37,18 @@ export interface StatutoryInformation {
   aadhaarNumber?: string;
 }
 
+/** Salutations offered in the forms; must match SALUTATIONS in backend/app/routes/common.py. */
+export const SALUTATIONS = ['Mr.', 'Ms.', 'Mrs.', 'Miss', 'Dr.', 'Prof.', 'Mx.'];
+
+/** Active (any working status) or deleted (hidden, login off, can be restored). */
+export const ENDED_STATUSES = ['TERMINATED', 'EXITED', 'INACTIVE'];
+
 export interface Employee {
   _id: string;
   userId: string;
   organizationId: string;
   employeeCode: string;
+  salutation?: string;
   firstName: string;
   middleName?: string;
   lastName: string;
@@ -49,7 +56,8 @@ export interface Employee {
   dob: string;
   bloodGroup: string;
   personalEmail: string;
-  workEmail: string;
+  /** Added later in My Profile; once set, all e-mail goes there. */
+  workEmail?: string;
   phone: string;
   alternatePhone?: string;
   department: string;

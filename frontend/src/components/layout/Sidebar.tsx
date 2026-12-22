@@ -19,7 +19,6 @@ import {
   Network,
   LifeBuoy,
   UserMinus,
-  LogOut,
   BarChart3,
   TrendingUp,
   ScrollText,
@@ -76,7 +75,9 @@ const ALL_ENTERPRISE_ROLES: Role[] = [
 const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
 const REPORTING_ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab: currentTab, onSelectTab, isOpen = true }) => {
+  // My Resignation is part of the lifecycle page
+  const activeTab = currentTab === 'resignation' ? 'lifecycle' : currentTab;
   const { user } = useAuth();
   const role: Role = user?.role || 'EMPLOYEE';
   const isEmployee = role === 'EMPLOYEE';
@@ -108,14 +109,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             icon: UserPlus,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
           },
-          { id: 'lifecycle', label: 'Employee Lifecycle', icon: GitBranch, roles: ALL_ENTERPRISE_ROLES },
+          { id: 'lifecycle', label: isEmployee ? 'My Lifecycle' : 'Employee Lifecycle', icon: GitBranch, roles: ALL_ENTERPRISE_ROLES },
           {
             id: 'exit_management',
             label: 'Exit Management',
             icon: UserMinus,
             roles: REPORTING_ROLES,
           },
-          { id: 'resignation', label: 'My Resignation', icon: LogOut, roles: ALL_ENTERPRISE_ROLES },
           {
             id: 'documents',
             label: isEmployee ? 'My Documents' : 'Employee Documents',
@@ -319,7 +319,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
   return (
     <aside
       aria-hidden={!isOpen}
-      className={`relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
+      className={`relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start max-lg:fixed max-lg:left-0 max-lg:z-40 max-lg:shadow-2xl select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
         isOpen ? 'w-56 border-r border-white/10' : 'w-0 border-r-0 invisible'
       }`}
     >

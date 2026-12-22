@@ -86,7 +86,7 @@ const SECTION_TITLES: Record<string, string> = {
   hr_requests: 'HR Service Desk',
   full_final: 'Full & Final Settlement',
   exit_management: 'Exit Management',
-  resignation: 'My Resignation',
+  resignation: 'My Lifecycle',
   income_tax_calculator: 'Income Tax Calculator',
   salary_arrears: 'Salary Arrears',
   reports: 'Structured HR Reports',
@@ -266,8 +266,8 @@ function MainApp() {
     if (activeTab === 'audit_logs') {
       return <AuditLogsPage onNavigateTab={handleSelectTab} />;
     }
-    if (activeTab === 'lifecycle') {
-      return <LifecyclePage onNavigateTab={handleSelectTab} />;
+    if (activeTab === 'lifecycle' || activeTab === 'resignation') {
+      return <LifecyclePage key={activeTab} onNavigateTab={handleSelectTab} initialView={activeTab === 'resignation' ? 'resignation' : 'events'} />;
     }
     if (activeTab === 'employees') {
       return <EmployeesPage onSelectEmployee={handleSelectEmployee} />;

@@ -28,13 +28,18 @@ import {
   LogOut,
 } from 'lucide-react';
 import { canRead, canWrite } from '../utils/access';
+import { ResignationPage } from './ResignationPage';
 
 interface LifecyclePageProps {
   onNavigateTab?: (tabId: string) => void;
+  /** 'resignation' opens My Resignation, which lives inside the lifecycle page. */
+  initialView?: 'events' | 'resignation';
 }
 
-export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) => {
+export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab, initialView = 'events' }) => {
   const { user } = useAuth();
+  const hasEmployee = !!(user?.employee?._id || user?.employeeId);
+  const [view, setView] = useState<'events' | 'resignation'>(hasEmployee ? initialView : 'events');
   const canManage = !!user && canWrite(user.role, 'core_hr');
   const canSeeExits = !!user && canRead(user.role, 'exit_mgmt');
   const [events, setEvents] = useState<LifecycleEvent[]>([]);
@@ -278,20 +283,46 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
     );
   });
 
+  const viewTabs = hasEmployee ? (
+    <div role="tablist" aria-label="Lifecycle" className="flex gap-1 p-1 bg-slate-100 rounded-xl w-fit max-w-full overflow-x-auto">
+      {([['events', 'Lifecycle events'], ['resignation', 'My Resignation']] as const).map(([id, label]) => (
+        <button
+          key={id}
+          role="tab"
+          aria-selected={view === id}
+          onClick={() => setView(id)}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${view === id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  if (view === 'resignation') {
+    return (
+      <div className="space-y-4">
+        {viewTabs}
+        <ResignationPage />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {viewTabs}
       {/* Top Banner */}
       <div className="bg-navy text-white p-6 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
-            Employee Lifecycle
+            {canManage ? 'Employee Lifecycle' : 'My Lifecycle'}
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {onNavigateTab && user?.employeeId && (
+          {hasEmployee && (
             <button
-              onClick={() => onNavigateTab('resignation')}
+              onClick={() => setView('resignation')}
               className="h-10 px-4 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold flex items-center gap-2 transition border border-white/30 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />

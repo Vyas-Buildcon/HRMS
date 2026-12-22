@@ -20,7 +20,7 @@ from app.utils.jsutil import clean_num, is_finite_number, js_round
 
 OFFICE_RADIUS_KM = 0.5
 
-# Offices come only from OFFICE_COORDS (backend/.env). With none configured there is no geofence:
+# Offices come only from OFFICE_COORDS (the project's .env). With none configured there is no geofence:
 # distances are unknown and every punch counts as inside the office.
 DEFAULT_OFFICES: list = []
 

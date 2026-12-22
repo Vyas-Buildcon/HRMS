@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { SALUTATIONS } from '../types/employee';
 import { request } from '../services/api';
 import {
   CheckCircle,
@@ -316,6 +317,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         } else if (emp) {
           setCore((prev) => ({
             ...prev,
+            salutation: emp.salutation || prev.salutation,
             firstName: emp.firstName || prev.firstName,
             lastName: emp.lastName || prev.lastName,
             personalEmail: emp.personalEmail || prev.personalEmail,
@@ -607,6 +609,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
     switch (step) {
       case 1:
         return {
+          salutation: core.salutation,
           firstName: core.firstName.trim(),
           middleName: core.middleName.trim(),
           lastName: core.lastName.trim(),
@@ -931,7 +934,21 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
 
               <div className="space-y-4">
                 <PartHeading>Part A: Personal Details</PartHeading>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                  <Field label="Salutation" optional error={errors.salutation}>
+                    <select
+                      value={core.salutation}
+                      onChange={(e) => updateCore('salutation', e.target.value)}
+                      className={inputCls(!!errors.salutation)}
+                    >
+                      <option value="">Select</option>
+                      {SALUTATIONS.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
                   <Field label="First Name" required error={errors.firstName}>
                     <input
                       type="text"

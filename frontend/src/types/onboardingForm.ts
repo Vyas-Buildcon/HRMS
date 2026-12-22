@@ -13,6 +13,7 @@ export type YesNo = 'YES' | 'NO' | '';
 // Section 1: Core Profile
 export interface CoreProfile {
   // Part A: Personal details
+  salutation: string; // Mr., Ms., ...
   firstName: string;
   middleName: string; // optional
   lastName: string;
@@ -120,6 +121,7 @@ export const emptyAddress: AddressForm = {
 };
 
 export const emptyCore: CoreProfile = {
+  salutation: '',
   firstName: '',
   middleName: '',
   lastName: '',

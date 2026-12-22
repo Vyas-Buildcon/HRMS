@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
 import { ChatbotDrawer } from './ChatbotDrawer';
@@ -21,7 +21,23 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
 }) => {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // Phones and tablets: the sidebar is a drawer over the page, closed by default and after each choice
+  const mobileQuery = '(max-width: 1023px)';
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(mobileQuery).matches);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => !(typeof window !== 'undefined' && window.matchMedia(mobileQuery).matches));
+  useEffect(() => {
+    const mq = window.matchMedia(mobileQuery);
+    const onChange = () => {
+      setIsMobile(mq.matches);
+      setIsSidebarOpen(!mq.matches);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const selectTab = (tabId: string) => {
+    onSelectTab(tabId);
+    if (isMobile) setIsSidebarOpen(false);
+  };
   const { user } = useAuth();
   // Auditors are read-only everywhere (the API refuses any change they attempt)
   const isReadOnly = user?.role === 'AUDITORS';
@@ -33,13 +49,16 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
         currentSectionTitle={sectionTitle}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
-        onOpenProfile={() => onSelectTab('profile')}
+        onOpenProfile={() => selectTab('profile')}
       />
 
       <div className="flex-1 flex min-h-[calc(100vh-4rem)]">
-        <Sidebar activeTab={activeTab} onSelectTab={onSelectTab} isOpen={isSidebarOpen} />
+        <Sidebar activeTab={activeTab} onSelectTab={selectTab} isOpen={isSidebarOpen} />
+        {isMobile && isSidebarOpen && (
+          <div aria-hidden="true" onClick={() => setIsSidebarOpen(false)} className="fixed inset-0 top-16 z-30 bg-slate-900/40" />
+        )}
 
-        <main className="flex-1 min-w-0 p-6 md:p-8">
+        <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8">
           <div className="max-w-[1440px] mx-auto">
             {isReadOnly && (
               <div role="note" className="mb-4 p-4 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700 flex items-center gap-2">

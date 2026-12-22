@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Department, Grade, Location } from '../types/employee';
+import { Employee, Department, Grade, Location, SALUTATIONS } from '../types/employee';
 import { apiErrorMessages } from '../utils/access';
 import { employeeService } from '../services/employeeService';
 import { documentService } from '../services/documentService';
@@ -74,7 +74,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editErrors, setEditErrors] = useState<string[]>([]);
-  const [editFormData, setEditFormData] = useState<Partial<Employee> & { panNumber?: string; aadhaarNumber?: string }>({});
+  const [editFormData, setEditFormData] = useState<Partial<Employee> & { panNumber?: string; aadhaarNumber?: string; uanNumber?: string; esiNumber?: string }>({});
 
   // Masters for HR edits
   const [departmentOptions, setDepartmentOptions] = useState<Department[]>([]);
@@ -144,6 +144,19 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     if (!employee) return;
     setEditErrors([]);
     setEditFormData({
+      salutation: employee.salutation || '',
+      workEmail: employee.workEmail || '',
+      firstName: employee.firstName,
+      middleName: employee.middleName || '',
+      lastName: employee.lastName,
+      gender: employee.gender || 'Unspecified',
+      dob: employee.dob || '',
+      bloodGroup: employee.bloodGroup || '',
+      joiningDate: employee.joiningDate,
+      employmentType: employee.employmentType,
+      subdepartment: employee.subdepartment || '',
+      uanNumber: employee.statutory?.uanNumber || '',
+      esiNumber: employee.statutory?.esiNumber || '',
       personalEmail: employee.personalEmail,
       phone: employee.phone,
       alternatePhone: employee.alternatePhone,
@@ -251,10 +264,11 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     setEditErrors([]);
     // Send only the fields this user may change: the employee their own contact details,
     // HR / admins the employment and statutory fields as well.
-    const selfKeys = ['personalEmail', 'phone', 'alternatePhone', 'currentAddress', 'emergencyContact'] as const;
+    const selfKeys = ['salutation', 'workEmail', 'personalEmail', 'phone', 'alternatePhone', 'currentAddress', 'emergencyContact'] as const;
     const masterKeys = [
       'department', 'designation', 'grade', 'reportingManagerId', 'shift', 'location', 'extension',
-      'annualSalary', 'panNumber', 'aadhaarNumber',
+      'annualSalary', 'panNumber', 'aadhaarNumber', 'firstName', 'middleName', 'lastName', 'gender', 'dob', 'bloodGroup',
+      'joiningDate', 'employmentType', 'subdepartment', 'uanNumber', 'esiNumber',
     ] as const;
     const payload: Record<string, any> = {};
     for (const k of selfKeys) payload[k] = (editFormData as any)[k];
@@ -263,6 +277,9 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
       // Unchanged masked / empty identifiers are not sent
       if (!payload.panNumber || payload.panNumber === employee.statutory?.panNumber) delete payload.panNumber;
       if (!payload.aadhaarNumber || payload.aadhaarNumber === employee.statutory?.aadhaarNumber) delete payload.aadhaarNumber;
+      if (!payload.uanNumber || payload.uanNumber === employee.statutory?.uanNumber) delete payload.uanNumber;
+      if (!payload.esiNumber || payload.esiNumber === employee.statutory?.esiNumber) delete payload.esiNumber;
+      if (!payload.dob) delete payload.dob;
       if (!access.canEditSalary) delete payload.annualSalary; // salary is changed by payroll roles only
     }
     try {
@@ -330,15 +347,15 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
         </button>
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
             <div className="w-16 h-16 rounded-2xl bg-primary text-white font-bold text-xl flex items-center justify-center shadow-sm shrink-0">
               {employee.firstName[0]}
               {employee.lastName[0]}
             </div>
-            <div>
-              <div className="flex items-center gap-2.5">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h1 className="text-xl font-bold text-slate-900">
-                  {employee.firstName} {employee.lastName}
+                  {employee.salutation ? `${employee.salutation} ` : ''}{employee.firstName} {employee.lastName}
                 </h1>
                 <span className="font-mono text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded">
                   {employee.employeeCode}
@@ -353,7 +370,12 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
               <div className="flex flex-wrap items-center gap-4 mt-2 text-xs text-slate-500">
                 <span className="flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-slate-400" />
-                  {employee.workEmail}
+                  {employee.workEmail || (
+                    <span>
+                      {employee.personalEmail}
+                      {canEdit && <span className="text-amber-700"> · no work email yet, add it with Edit</span>}
+                    </span>
+                  )}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -1022,6 +1044,31 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                 </div>
               </div>
 
+              <div className="grid grid-cols-[6rem_1fr] gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Salutation</label>
+                  <select
+                    value={editFormData.salutation || ''}
+                    onChange={(e) => setEditFormData({ ...editFormData, salutation: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-xs bg-white"
+                  >
+                    <option value="">—</option>
+                    {SALUTATIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Work Email</label>
+                  <input
+                    type="email"
+                    value={editFormData.workEmail || ''}
+                    onChange={(e) => setEditFormData({ ...editFormData, workEmail: e.target.value })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="name@company.com"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">Once added, all emails from the HRMS go to this address, and you can also sign in with it.</p>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700">Personal Email</label>
                 <input
@@ -1085,6 +1132,121 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                   <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   Date of joining, designation, grade, salary and PAN / Aadhaar can only be changed by HR.
                 </p>
+              )}
+
+              {/* HR / admin: personal and employment details */}
+              {isMaster && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">First Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={(editFormData as any).firstName || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, firstName: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Middle Name</label>
+                    <input
+                      type="text"
+                      value={(editFormData as any).middleName || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, middleName: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Last Name *</label>
+                    <input
+                      type="text"
+                      required
+                      value={(editFormData as any).lastName || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, lastName: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Gender</label>
+                    <select
+                      value={editFormData.gender || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, gender: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    >
+                      {['Male', 'Female', 'Other', 'Unspecified'].map((g) => <option key={g} value={g}>{g}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Date of Birth</label>
+                    <input
+                      type="date"
+                      value={(editFormData as any).dob || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, dob: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Blood Group</label>
+                    <select
+                      value={editFormData.bloodGroup || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, bloodGroup: e.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    >
+                      <option value="">Not given</option>
+                      {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((g) => <option key={g} value={g}>{g}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Date of Joining *</label>
+                    <input
+                      type="date"
+                      required
+                      value={(editFormData as any).joiningDate || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, joiningDate: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Employment Type</label>
+                    <select
+                      value={editFormData.employmentType || 'FULL_TIME'}
+                      onChange={(e) => setEditFormData({ ...editFormData, employmentType: e.target.value as any })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    >
+                      <option value="FULL_TIME">Full time</option>
+                      <option value="PART_TIME">Part time</option>
+                      <option value="CONTRACT">Contract</option>
+                      <option value="INTERN">Internship</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Sub-department</label>
+                    <input
+                      type="text"
+                      value={(editFormData as any).subdepartment || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, subdepartment: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">UAN</label>
+                    <input
+                      type="text"
+                      value={(editFormData as any).uanNumber || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, uanNumber: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">ESI Number</label>
+                    <input
+                      type="text"
+                      value={(editFormData as any).esiNumber || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, esiNumber: e.target.value } as any)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
               )}
 
               {/* HR / admin only editable fields */}

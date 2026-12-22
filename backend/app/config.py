@@ -5,8 +5,8 @@ from dotenv import load_dotenv
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
-# Must run before other modules read os.environ.
-load_dotenv(BACKEND_ROOT / ".env")
+# One .env in the project root, shared with the frontend. Must run before other modules read os.environ.
+load_dotenv(BACKEND_ROOT.parent / ".env")
 
 # Vercel sets VERCEL=1. Its filesystem is read-only apart from /tmp, so there all data
 # (including uploaded files) lives in MongoDB.

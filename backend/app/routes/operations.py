@@ -106,7 +106,9 @@ async def preview_letter_template(tmpl_id: str, request: Request, user: dict = D
 
 # ------------------------------------------------------------ AI assistant
 
-AI_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
+# OpenAI chat model; override with OPENAI_MODEL in .env (or Vercel's environment variables)
+DEFAULT_AI_MODEL = "gpt-4o-mini"
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 NO_POLICY_TOKEN = "[NO_POLICY_FOUND]"
 
 
@@ -123,9 +125,10 @@ async def ai_chat(request: Request, _: dict = Depends(require_auth)):
         for p in modules_store.get_policies()
     )
 
-    api_key = os.environ.get("GEMINI_API_KEY")
+    api_key = (os.environ.get("OPENAI_API_KEY") or "").strip()
     if not api_key:
-        raise ApiError(500, "GEMINI_API_KEY is not configured on the server.")
+        raise ApiError(500, "OPENAI_API_KEY is not configured on the server.")
+    model = (os.environ.get("OPENAI_MODEL") or "").strip() or DEFAULT_AI_MODEL
 
     full_prompt = f"""You are the vetan.ai HR Assistant for vetan.ai HRMS.
 Here is the complete list of official company policies currently registered in the organization:
@@ -138,20 +141,34 @@ Instructions:
 2. Carefully evaluate whether the policies cover this query. If there are NO company policies regarding this specific query, you MUST start your response with the exact token "{NO_POLICY_TOKEN}" and state politely that no official company policy was found for this query, then ask the employee if they would like you to raise an HR Support Ticket to the People Operations team for this query.
 3. Be professional, helpful, and concise."""
 
+    import httpx
+
     try:
-        from google import genai
-
-        client = genai.Client(api_key=api_key)
-        try:
-            response = await client.aio.models.generate_content(model=AI_MODELS[0], contents=full_prompt)
-        except Exception as model_err:  # noqa: BLE001
-            print(f"Retrying with {AI_MODELS[1]} after error:", model_err)
-            response = await client.aio.models.generate_content(model=AI_MODELS[1], contents=full_prompt)
-    except Exception as err:  # noqa: BLE001
+        async with httpx.AsyncClient(timeout=45) as client:
+            res = await client.post(
+                OPENAI_CHAT_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={"model": model, "messages": [{"role": "user", "content": full_prompt}], "temperature": 0.2},
+            )
+    except httpx.HTTPError as err:
         print("Error in AI Assistant Chat:", err)
-        raise ApiError(500, str(err) or "Error processing AI chat request.")
+        raise ApiError(502, "The AI assistant could not reach OpenAI. Please try again.")
+    if res.status_code != 200:
+        try:
+            detail = (res.json().get("error") or {}).get("message") or res.text[:300]
+        except ValueError:
+            detail = res.text[:300]
+        print(f"OpenAI error {res.status_code}:", detail)
+        if res.status_code == 401:
+            raise ApiError(502, "The AI assistant is not available: the server's OpenAI API key was rejected.")
+        if res.status_code == 429:
+            raise ApiError(503, "The AI assistant is busy or out of OpenAI credit. Please try again later.")
+        raise ApiError(502, f"The AI assistant failed: {detail}")
 
-    raw_reply = response.text or ""
+    try:
+        raw_reply = res.json()["choices"][0]["message"]["content"] or ""
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise ApiError(502, "The AI assistant returned an unexpected answer.")
     payload = {"reply": raw_reply, "noPolicyFound": False}
     if NO_POLICY_TOKEN in raw_reply:
         reply = raw_reply.replace(NO_POLICY_TOKEN, "").strip()

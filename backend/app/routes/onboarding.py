@@ -8,6 +8,7 @@ from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import (
     EMAIL_RE,
+    SALUTATIONS,
     audit,
     get_app_base_url,
     issue_invite,
@@ -128,7 +129,7 @@ def ensure_onboarding_submission(user: dict, emp: Optional[dict] = None) -> dict
             "employeeName": f"{user.get('firstName')} {user.get('lastName')}",
             "department": emp.get("department") if emp.get("department") is not None else "",
             "designation": emp.get("designation") if emp.get("designation") is not None else "",
-            "workEmail": user.get("email"),
+            "workEmail": emp.get("workEmail") or "",
             "personalEmail": emp.get("personalEmail") if emp.get("personalEmail") is not None else "",
             "phone": emp.get("phone") if emp.get("phone") is not None else "",
             "currentStep": 1,
@@ -239,6 +240,7 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
         if emp and isinstance(data, dict):
             if step == 1:
                 db_store.update_employee(emp["_id"], {
+                    "salutation": data.get("salutation") or None,
                     "firstName": data.get("firstName"),
                     "lastName": data.get("lastName"),
                     "dob": data.get("dob"),
@@ -327,7 +329,6 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     body = await read_body(request)
     first_name = body.get("firstName")
     last_name = body.get("lastName")
-    work_email = body.get("workEmail")
     personal_email = body.get("personalEmail")
     phone = body.get("phone")
     employee_code = body.get("employeeCode")
@@ -343,8 +344,8 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         missing.append("firstName")
     if not _trim(last_name):
         missing.append("lastName")
-    if not _trim(work_email):
-        missing.append("workEmail")
+    if not _trim(personal_email):
+        missing.append("personalEmail")
     if not _trim(employee_code):
         missing.append("employeeCode")
     if not truthy(joining_date):
@@ -361,9 +362,16 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     if employment_type not in ("INTERN", "FULL_TIME", "CONTRACT", "PART_TIME"):
         raise ApiError(400, "Employee type must be FULL_TIME, INTERN, PART_TIME or CONTRACT.")
 
-    email = js_str(work_email).strip().lower()
+    # The personal e-mail is the login and gets the onboarding link. The work e-mail is added
+    # later in My Profile; from then on all e-mail goes there (see services/mailer.py).
+    email = js_str(personal_email).strip().lower()
+    if not EMAIL_RE.match(email):
+        raise ApiError(400, "Personal email is not a valid e-mail address.")
     if db_store.find_user_by_email(email):
-        raise ApiError(409, "An account with this work email already exists.")
+        raise ApiError(409, "An account with this email already exists.")
+    salutation = js_str(body.get("salutation") or "").strip()
+    if salutation and salutation not in SALUTATIONS:
+        raise ApiError(400, f"Salutation must be one of {', '.join(SALUTATIONS)}.")
 
     code = js_str(employee_code).strip().upper()
     if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
@@ -375,7 +383,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         if mgr:
             reporting_manager_name = f"{mgr.get('firstName')} {mgr.get('lastName')} ({mgr.get('designation')})"
 
-    clean_personal = js_str(personal_email).strip().lower() if personal_email else ""
+    clean_personal = email
     clean_phone = js_str(phone).strip() if phone else ""
 
     new_user = db_store.create_user({
@@ -395,13 +403,14 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "userId": new_user["_id"],
         "organizationId": actor.get("organizationId"),
         "employeeCode": code,
+        "salutation": salutation or None,
         "firstName": new_user["firstName"],
         "lastName": new_user["lastName"],
         "gender": "",
         "dob": "",
         "bloodGroup": "",
         "personalEmail": clean_personal,
-        "workEmail": email,
+        "workEmail": "",
         "phone": clean_phone,
         "department": js_str(department).strip(),
         "designation": js_str(designation).strip(),
@@ -431,6 +440,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
             **sections,
             "core": {
                 **(sections.get("core") or {}),
+                "salutation": salutation,
                 "firstName": new_user["firstName"],
                 "lastName": new_user["lastName"],
                 "personalEmail": clean_personal,

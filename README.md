@@ -9,7 +9,7 @@ greenticker-hrms/
 └── backend/           FastAPI + MongoDB API (Python, on :5000)
     ├── app/
     │   ├── main.py    entry point (routers, error handling, static files)
-    │   ├── config.py  settings read from backend/.env
+    │   ├── config.py  settings read from the project's .env
     │   ├── routes/    API endpoints, one module per area (auth, employees, payroll, ...)
     │   ├── auth/      JWT + bcrypt, RBAC permissions
     │   ├── stores/    in-memory data stores (initial contents are empty)
@@ -32,8 +32,9 @@ The root `package.json` only holds the launcher scripts that start both apps.
 npm install          # root helper (concurrently)
 npm run install:all  # backend/.venv + Python packages, frontend packages
 ```
-Copy `backend/.env.example` to `backend/.env` and fill in secrets (JWT, mail, Gemini).
-Optionally copy `frontend/.env.example` to `frontend/.env`.
+All settings live in one `.env` file in the project root, read by both the backend and the
+frontend dev server: JWT secret, MongoDB, mail, OpenAI (AI assistant), initial logins, and `VITE_BACKEND_URL`
+(where the Vite dev server sends `/api`; defaults to http://localhost:5000). It is not in git.
 
 ## Run (development)
 ```bash
@@ -51,7 +52,7 @@ uvicorn app.main:app --reload --port 5000
 
 ## First sign-in
 There is no demo data and no role switcher: the app starts empty. The initial logins come from
-`backend/.env` (on Vercel, from the project's environment variables):
+the project's `.env` (on Vercel, from the project's environment variables):
 
 ```
 ORG_NAME="Your Company"
@@ -85,5 +86,5 @@ Serverless functions have no writable disk and no background tasks, so on Vercel
 Environment variables to set in the Vercel project: `MONGODB_URI`, `MONGODB_DB_NAME`,
 `JWT_SECRET` (32+ chars, required), `CRON_SECRET`, `APP_ENV=production`, `APP_URL`
 (the site URL, used in e-mailed links), `CORS_ORIGINS` (the site URL), plus the mail and
-`GEMINI_API_KEY` settings you use, and the initial-login variables below. Python packages come from the root `requirements.txt`
+`OPENAI_API_KEY` (and optional `OPENAI_MODEL`) settings you use, and the initial-login variables below. Python packages come from the root `requirements.txt`
 (keep it in sync with `backend/requirements.txt`).

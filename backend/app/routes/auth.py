@@ -117,7 +117,7 @@ async def login(request: Request):
             audit(user, "LOGIN_FAILED", "AUTH", "User", user["_id"], {"failedAttempts": user["failedLogins"]})
         raise ApiError(401, "Invalid email or password.")
     emp = db_store.employees.get(user.get("employeeId") or "") or {}
-    if not user.get("isActive") or emp.get("status") in ("EXITED", "TERMINATED"):
+    if not user.get("isActive") or emp.get("status") in ("EXITED", "TERMINATED", "INACTIVE"):
         record_login(email, user, False, "DEACTIVATED", ip)
         raise ApiError(403, "Account has been deactivated. Please contact HR.")
 
