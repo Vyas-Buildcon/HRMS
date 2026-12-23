@@ -20,7 +20,7 @@ from typing import Optional
 
 import httpx
 
-from app.utils.jsutil import format_en_in, ist_medium_short, js_str, now_iso, now_ms, rand_int
+from app.utils.jsutil import format_en_in, ist_medium_short, js_str, letter_date, now_iso, now_ms, rand_int
 from app.utils.salary_structure import compute_salary_structure
 
 outbox: list = []
@@ -380,10 +380,15 @@ def build_offer_email(d: dict) -> dict:
 
     reporting_to = d.get("reportingTo")
     notes = d.get("notes")
+    to_lines = [js_str(d.get("candidateName")), *(ln.strip() for ln in js_str(d.get("candidateAddress") or "").splitlines() if ln.strip())]
+    company_address = js_str(d.get("companyAddress") or "")
+    letter_head = (f"<p>{f'<b>{esc(company)}</b><br/>{esc(company_address)}<br/><br/>' if company_address else ''}"
+                   f"Date: {esc(letter_date())}</p><p>To,<br/>{'<br/>'.join(esc(ln) for ln in to_lines)}</p>")
     reporting_row = _KV_ROW.format(width="", k="Reporting to", v=esc(reporting_to)) if reporting_to else ""
     html = _shell(
         "Offer of employment",
-        f"""<p>Dear {esc(d.get('candidateName'))},</p>
+        f"""{letter_head}
+<p>Dear {esc(d.get('candidateName'))},</p>
 <p>We are delighted to offer you the position of <b>{esc(d.get('jobTitle'))}</b> in the <b>{esc(d.get('department'))}</b> department at {esc(company)}.</p>
 <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">
 {_KV_ROW.format(width="width:170px", k="Annual CTC", v=inr(d.get('annualCtc')))}
@@ -398,9 +403,12 @@ def build_offer_email(d: dict) -> dict:
 <p>We look forward to welcoming you to the team.</p>
 <p>Warm regards,<br/>{esc(d.get('hrName'))}<br/>HR Team, {esc(company)}</p>""",
     )
+    head_text = (f"{company}\n{company_address}\n\n" if company_address else "") + f"Date: {letter_date()}\n\nTo,\n" + "\n".join(to_lines)
     reporting_text = f"Reporting to: {reporting_to}\n" if reporting_to else ""
     notes_text = f"\nAdditional terms: {notes}\n" if notes else ""
-    text = f"""Dear {js_str(d.get('candidateName'))},
+    text = f"""{head_text}
+
+Dear {js_str(d.get('candidateName'))},
 
 We are delighted to offer you the position of {js_str(d.get('jobTitle'))} ({js_str(d.get('department'))}) at {company}.
 

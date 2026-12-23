@@ -22,7 +22,6 @@ import { LifecyclePage } from './pages/LifecyclePage';
 import { AttendancePage } from './pages/AttendancePage';
 import { ShiftsPage } from './pages/ShiftsPage';
 import { LeavePage } from './pages/LeavePage';
-import { ExpensesPage } from './pages/ExpensesPage';
 import { PayrollPage } from './pages/PayrollPage';
 import { FinancePage } from './pages/FinancePage';
 import { ChangePasswordPage } from './pages/ChangePasswordPage';
@@ -72,7 +71,6 @@ const SECTION_TITLES: Record<string, string> = {
   attendance: 'Attendance & Overtime',
   shifts: 'Work Shifts & Rosters',
   leave: 'Leave Management',
-  expenses: 'Expense Claims',
   payroll: 'Payroll Management',
   finance: 'Finance & Accounting',
   assets: 'Allocated Assets',
@@ -108,7 +106,6 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   attendance: AttendancePage,
   shifts: ShiftsPage,
   leave: LeavePage,
-  expenses: ExpensesPage,
   payroll: PayrollPage,
   finance: FinancePage,
   assets: AssetsPage,
@@ -251,7 +248,8 @@ function MainApp() {
   };
 
   const renderPage = (): React.ReactNode => {
-    if (activeTab === 'dashboard') {
+    // The employee directory is not available to the EMPLOYEE role
+    if (activeTab === 'dashboard' || (activeTab === 'employees' && user.role === 'EMPLOYEE')) {
       return <DashboardPage onNavigateTab={handleSelectTab} />;
     }
     if (activeTab === 'settings' || activeTab === 'roles_permissions') {
@@ -272,11 +270,13 @@ function MainApp() {
     if (activeTab === 'employees') {
       return <EmployeesPage onSelectEmployee={handleSelectEmployee} />;
     }
-    if (activeTab === 'employee_detail' && selectedEmployeeId) {
+    // Employees only ever open their own profile
+    const profileId = user.role === 'EMPLOYEE' ? user.employee?._id : selectedEmployeeId;
+    if (activeTab === 'employee_detail' && profileId) {
       return (
         <EmployeeDetailPage
-          employeeId={selectedEmployeeId}
-          onBack={() => setActiveTab('employees')}
+          employeeId={profileId}
+          onBack={() => setActiveTab(user.role === 'EMPLOYEE' ? 'dashboard' : 'employees')}
         />
       );
     }
@@ -314,10 +314,16 @@ function MainApp() {
   );
 }
 
+/** Remounted for every account, so nothing a previous user had open (page, selected employee) carries over. */
+function Session() {
+  const { user } = useAuth();
+  return <MainApp key={user?.id ?? 'signed-out'} />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
-      <MainApp />
+      <Session />
     </AuthProvider>
   );
 }

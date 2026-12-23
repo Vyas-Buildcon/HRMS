@@ -83,6 +83,19 @@ def require_auth(request: Request) -> dict:
     return user
 
 
+def has_full_access(user: Optional[dict]) -> bool:
+    """Super Admins, and an Admin whose login was given the same control over the system settings."""
+    role = (user or {}).get("role")
+    return role == "SUPER_ADMIN" or (role == "ADMIN" and (user or {}).get("fullAccess") is True)
+
+
+def require_full_access(request: Request) -> dict:
+    user = require_auth(request)
+    if not has_full_access(user):
+        raise ApiError(403, "Access denied. Only a Super Admin or an Admin with full access can do this.")
+    return user
+
+
 def require_permission(permission: str) -> Callable:
     def dependency(request: Request) -> dict:
         user = require_auth(request)

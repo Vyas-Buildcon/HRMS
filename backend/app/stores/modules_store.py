@@ -28,17 +28,6 @@ from app.utils.jsutil import (
 from app.utils.salary_structure import compute_salary_structure, professional_tax_for_month
 
 
-def _default_leave_balance() -> dict:
-    return {
-        "casual": {"total": 12, "used": 0, "remaining": 12},
-        "sick": {"total": 10, "used": 0, "remaining": 10},
-        "earned": {"total": 15, "used": 0, "remaining": 15},
-        "maternity": {"total": 180, "used": 0, "remaining": 180},
-        "paternity": {"total": 15, "used": 0, "remaining": 15},
-        "unpaid": {"used": 0},
-    }
-
-
 def create_policy_doc(data: dict, created_by: Optional[dict] = None) -> dict:
     now = now_iso()
     created_by = created_by or {}
@@ -116,11 +105,6 @@ class ModulesStore:
 
     # ------------------------------------------------------------------ leave
 
-    def get_leave_balance(self, employee_id: str) -> dict:
-        if employee_id not in self.leaveBalances:
-            self.leaveBalances[employee_id] = _default_leave_balance()
-        return self.leaveBalances[employee_id]
-
     def get_leave_requests(self, user: dict, status: Optional[str] = None, employee_id: Optional[str] = None) -> list:
         items = list(self.leaveRequests.values())
         if user.get("role") == "EMPLOYEE":
@@ -137,28 +121,6 @@ class ModulesStore:
         doc.update({"_id": leave_id, "status": "PENDING", "appliedAt": now_iso()})
         self.leaveRequests[leave_id] = doc
         return doc
-
-    def update_leave_status(self, leave_id: str, status: str, reviewer_name: str, rejection_reason: Optional[str] = None) -> Optional[dict]:
-        leave = self.leaveRequests.get(leave_id)
-        if not leave:
-            return None
-        leave["status"] = status
-        leave["reviewedBy"] = reviewer_name
-        leave["reviewedAt"] = now_iso()
-        if rejection_reason:
-            leave["rejectionReason"] = rejection_reason
-
-        # If approved, deduct from balance
-        if status == "APPROVED":
-            bal = self.get_leave_balance(leave["employeeId"])
-            days = leave.get("daysCount") or 0
-            key = {"CASUAL": "casual", "SICK": "sick", "EARNED": "earned"}.get(leave.get("leaveType"))
-            if key:
-                bal[key]["used"] = clean_num(bal[key]["used"] + days)
-                bal[key]["remaining"] = clean_num(max(0, bal[key]["total"] - bal[key]["used"]))
-            elif leave.get("leaveType") == "UNPAID":
-                bal["unpaid"]["used"] = clean_num(bal["unpaid"]["used"] + days)
-        return leave
 
     # --------------------------------------------------------------- expenses
 

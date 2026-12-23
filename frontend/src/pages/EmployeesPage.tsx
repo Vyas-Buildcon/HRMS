@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { SalaryFields, emptySalary } from '../components/common/SalaryFields';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse, SALUTATIONS, ENDED_STATUSES } from '../types/employee';
 import { canWriteMaster, canViewAllEmployees, apiErrorMessages } from '../utils/access';
@@ -95,15 +96,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string } | null>(null);
+  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string; personalEmail?: string; sentTo: string } | null>(null);
   const [formData, setFormData] = useState({
     salutation: '',
     firstName: '',
     lastName: '',
     personalEmail: '',
     phone: '',
-    panNumber: '',
-    aadhaarNumber: '',
     grade: '',
     extension: '',
     department: 'Engineering & Technology',
@@ -116,9 +115,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     probationMonths: 6,
     shift: 'Standard General (09:00 - 18:00)',
     location: '',
-    basicDa: 0,
-    hra: 0,
-    annualSalary: 0,
+    ...emptySalary,
   });
 
   // Modal State for Quick Add Department
@@ -296,11 +293,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     setFormErrors([]);
 
     // Same rules as the server, so mistakes show up before submitting
-    const pan = formData.panNumber.replace(/\s+/g, '').toUpperCase();
-    const aadhaar = formData.aadhaarNumber.replace(/[\s-]/g, '');
     const problems: string[] = [];
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) problems.push('PAN must be 10 characters in the format ABCDE1234F.');
-    if (!/^[2-9][0-9]{11}$/.test(aadhaar)) problems.push('Aadhaar must be a 12-digit number (cannot start with 0 or 1).');
     const phoneDigits = formData.phone.replace(/[\s\-()+]/g, '');
     if (!/^\d{10,13}$/.test(phoneDigits)) problems.push('Mobile number must have 10 to 13 digits.');
     if (problems.length > 0) {
@@ -310,13 +303,14 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
     setIsSubmitting(true);
     try {
-      const email = formData.personalEmail.trim().toLowerCase();
       const name = `${formData.firstName} ${formData.lastName}`;
-      await employeeService.createEmployee({ ...formData, panNumber: pan, aadhaarNumber: aadhaar });
+      const created = await employeeService.createEmployee(formData);
       setIsAddModalOpen(false);
       setNewHireNotice({
         name,
-        email,
+        email: created.loginEmail,
+        personalEmail: formData.personalEmail.trim().toLowerCase(),
+        sentTo: created.invite.sentTo,
       });
       setFormData({
         salutation: '',
@@ -324,8 +318,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         lastName: '',
         personalEmail: '',
         phone: '',
-        panNumber: '',
-        aadhaarNumber: '',
         grade: '',
         extension: '',
         department: departments[0]?.name || '',
@@ -338,9 +330,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         probationMonths: 6,
         shift: 'Standard General (09:00 - 18:00)',
         location: locations[0]?.name || '',
-        basicDa: 0,
-        hra: 0,
-        annualSalary: 0,
+        ...emptySalary,
       });
       await fetchEmployees();
     } catch (err: any) {
@@ -591,16 +581,16 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
           <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Login ID (personal email)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Login ID</span>
               <p className="font-mono font-bold text-slate-900 select-all">{newHireNotice.email}</p>
             </div>
             <div className="space-y-1">
               <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Password setup link emailed to this address</p>
+              <p className="text-xs text-slate-700">Password setup link sent to {newHireNotice.sentTo}</p>
             </div>
             <div className="text-right">
               <span className="text-[10px] text-slate-500 block">Status: Awaiting First Sign-in</span>
-              <span className="text-[10px] text-emerald-700 font-bold">8-Step Onboarding Enabled</span>
+              <span className="text-[10px] text-emerald-700 font-bold">9-Step Onboarding Enabled</span>
             </div>
           </div>
         </div>
@@ -895,7 +885,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                             </span>
                           </div>
                           <span className="text-[11px] text-slate-500 truncate block max-w-xs">
-                            {emp.workEmail}
+                            {emp.workEmail || emp.personalEmail || 'No email'}
                           </span>
                         </div>
                       </div>
@@ -1102,31 +1092,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">PAN *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={10}
-                    value={formData.panNumber}
-                    onChange={(e) => setFormData({ ...formData, panNumber: e.target.value.toUpperCase() })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                    placeholder="ABCDE1234F"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Aadhaar *</label>
-                  <input
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    maxLength={14}
-                    value={formData.aadhaarNumber}
-                    onChange={(e) => setFormData({ ...formData, aadhaarNumber: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    placeholder="1234 5678 9012"
-                  />
-                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Desk Extension</label>
                   <input
@@ -1359,44 +1324,12 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     />
                   </div>
                 )}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Basic + DA (₹ per year) *</label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="1000"
-                    value={formData.basicDa || ''}
-                    onChange={(e) => setFormData({ ...formData, basicDa: Number(e.target.value), annualSalary: Number(e.target.value) + Number(formData.hra || 0) })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="600000"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">HRA (₹ per year) *</label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="1000"
-                    value={formData.hra || ''}
-                    onChange={(e) => setFormData({ ...formData, hra: Number(e.target.value), annualSalary: Number(formData.basicDa || 0) + Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="300000"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR)</label>
-                  <input
-                    type="text"
-                    readOnly
-                    tabIndex={-1}
-                    value={'₹ ' + (Number(formData.basicDa || 0) + Number(formData.hra || 0)).toLocaleString('en-IN')}
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono font-bold tabular-nums text-slate-800"
-                  />
-                  <p className="mt-1 text-[10px] text-slate-500">Basic + DA plus HRA, worked out automatically.</p>
-                </div>
               </div>
+
+              <SalaryFields
+                value={{ basicDa: formData.basicDa, hra: formData.hra }}
+                onChange={(v) => setFormData({ ...formData, ...v })}
+              />
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                 <button
@@ -1435,7 +1368,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
             <div className="p-6 space-y-4 text-xs">
               <ol className="list-decimal pl-4 space-y-1 text-slate-600">
-                <li>Download the template and fill one employee per row (PAN, Aadhaar, mobile and joining date are required).</li>
+                <li>Download the template and fill one employee per row (mobile, joining date and a work or personal email are required; PAN and Aadhaar are optional, employees add them during onboarding).</li>
                 <li>Save it as CSV and upload it below. Use <strong>Validate only</strong> to check the file without saving anything.</li>
                 <li>Valid rows are imported; rows with errors are skipped and listed with the reason, so you can fix and re-upload just those.</li>
               </ol>

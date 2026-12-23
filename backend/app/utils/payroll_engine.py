@@ -94,10 +94,11 @@ def monthly_components(emp: dict, annual_ctc: float) -> dict:
     """{'earnings': [(code, name, monthly)], 'basic': x, 'structure': name, 'employerPf': y}."""
     struct = structure_for(emp)
     pf = payroll_settings()["statutory"]["pf"]
-    if not struct and emp.get("basicDa") is not None and emp.get("hra") is not None \
-            and annual_ctc and abs(float(emp["basicDa"]) + float(emp["hra"]) - float(annual_ctc)) < 1:
-        basic_m = round(float(emp["basicDa"]) / 12, 2)
-        earnings = [("BASIC", "Basic + DA", basic_m), ("HRA", "House rent allowance", round(float(emp["hra"]) / 12, 2))]
+    split = emp.get("joiningSalary") or {}  # Basic + DA / HRA agreed at joining (hidden like other salary fields)
+    if not struct and split.get("basicDa") is not None and split.get("hra") is not None \
+            and annual_ctc and abs(float(split["basicDa"]) + float(split["hra"]) - float(annual_ctc)) < 1:
+        basic_m = round(float(split["basicDa"]) / 12, 2)
+        earnings = [("BASIC", "Basic + DA", basic_m), ("HRA", "House rent allowance", round(float(split["hra"]) / 12, 2))]
         return {"earnings": earnings, "basic": basic_m, "structure": "Basic + DA and HRA (as entered)"}
     if not struct:
         s = compute_salary_structure(annual_ctc)

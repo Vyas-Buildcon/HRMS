@@ -3,7 +3,8 @@ role), role / module permissions, security policy (password rules, lockout, MFA,
 company settings, approval workflows, integrations (secrets never returned), backup / restore and
 the role-conflict report. Every change is written to the audit log with old and new values.
 
-Matrix: Admin manages users (not themselves); Super Admin has full configuration (logged);
+Matrix: Admins manage users (not themselves) and the day-to-day configuration (company, workflows,
+categories); Super Admin and an Admin with full access also have security, integrations, role permissions and backup (all logged);
 Auditors view the logs; nobody else has access."""
 
 import json
@@ -13,7 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
-from app.auth.security import hash_password, require_auth, require_role
+from app.auth.security import has_full_access, hash_password, require_auth, require_full_access, require_role
 from app.errors import ApiError
 from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, unusable_password_hash
 from app.stores.db_store import db_store
@@ -24,7 +25,10 @@ from app.utils.workflow import actor_name, my_employee_id, notify_user
 router = APIRouter()
 
 USER_ADMINS = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN")
-SA = ("SUPER_ADMIN",)
+BUSINESS_SECTIONS = ("company", "workflows", "categories")  # every admin role may change these
+TICKET_QUEUES = ("HR", "FINANCE", "ACCOUNTS", "IT_ADMIN")
+ICC_CATEGORIES = ("POSH", "GRIEVANCE")  # confidential: always handled by the complaints committee
+CATEGORY_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_]{1,29}$")
 LOG_VIEWERS = ("SUPER_ADMIN", "AUDITORS")
 ROLES = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "MANAGER", "EMPLOYEE")
 PRIVILEGED = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS")
@@ -44,13 +48,21 @@ DEFAULTS = {
                 "dateFormat": "DD/MM/YYYY", "emailTemplates": {
                     "leaveApproved": {"subject": "Your leave has been approved", "body": "Hi {name}, your {leaveType} from {from} to {to} is approved."},
                     "payslipReady": {"subject": "Your payslip for {month} is ready", "body": "Hi {name}, your payslip for {month} is available in the HRMS."}}},
-    "workflows": {"leave": {"levels": 1}, "expense": {"levels": 2, "description": "Manager, then Finance"},
+    "workflows": {"leave": {"directorId": None}, "expense": {"levels": 2, "description": "Manager, then Finance"},
                   "asset": {"levels": 2, "description": "Manager, then Admin issue"}},
     "integrations": {"biometric": {"enabled": True, "mode": "PUSH_API", "syncIntervalMinutes": 5},
                      "bank": {"enabled": True, "format": "NEFT_CSV", "debitAccount": ""},
                      "erp": {"enabled": True, "format": "TALLY_XML"},
                      "email": {"enabled": True, "provider": "RESEND"},
                      "sms": {"enabled": False, "provider": ""}},
+    "categories": {
+        # asset type -> useful life in years (used for depreciation)
+        "assetTypes": {"LAPTOP": 3, "DESKTOP": 3, "MONITOR": 5, "PHONE": 2, "SIM": 1, "TABLET": 3, "HEADSET": 2, "CHARGER": 2,
+                       "CHAIR": 10, "DESK": 10, "CABINET": 10, "SOFTWARE_LICENSE": 1, "SUBSCRIPTION": 1, "CAR": 8, "BIKE": 8, "OTHER": 5},
+        # help desk category -> team that handles it
+        "ticketCategories": {"HR": "HR", "LEAVE": "HR", "DOCUMENTS": "HR", "POLICY": "HR", "BENEFITS": "HR", "GENERAL": "HR",
+                             "PAYROLL": "FINANCE", "FINANCE": "FINANCE", "REIMBURSEMENT": "FINANCE", "TAX": "FINANCE", "ACCOUNTS": "ACCOUNTS",
+                             "IT": "IT_ADMIN", "ADMIN": "IT_ADMIN", "FACILITIES": "IT_ADMIN", "ACCESS": "IT_ADMIN", "POSH": "ICC", "GRIEVANCE": "ICC"}},
 }
 SECRET_FIELDS = {"biometric": ["apiKey"], "bank": ["apiKey", "password"], "erp": ["apiKey", "password"], "email": ["apiKey"], "sms": ["apiKey", "authToken"]}
 
@@ -146,7 +158,8 @@ def _public(s: dict) -> dict:
 
 @router.get("/admin/settings")
 async def get_settings(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS"))):
-    return {"settings": _public(system_settings()), "canEdit": user.get("role") in SA, "roles": ROLES}
+    return {"settings": _public(system_settings()), "canEdit": has_full_access(user),
+            "canEditBusiness": user.get("role") in USER_ADMINS, "roles": ROLES}
 
 
 @router.get("/settings/public")
@@ -156,13 +169,50 @@ async def public_settings(user: dict = Depends(require_auth)):
             "session": s["session"]}
 
 
+def _clean_categories(b: dict, new: dict, errors: list) -> None:
+    """Each list sent replaces the saved one. Existing assets and tickets keep the category they have."""
+    def items(key: str) -> Optional[dict]:
+        if key not in b:
+            return None
+        if not isinstance(b[key], dict) or not b[key]:
+            errors.append("Keep at least one category in each list.")
+            return None
+        out = {}
+        for raw, v in b[key].items():
+            code = re.sub(r"[^A-Z0-9]+", "_", js_str(raw).strip().upper()).strip("_")
+            if not CATEGORY_CODE_RE.match(code):
+                errors.append(f'"{raw}" is not a valid category name (2 to 30 letters or numbers).')
+            elif code in out:
+                errors.append(f"{code} is in the list twice.")
+            out[code] = v
+        return out
+
+    assets = items("assetTypes")
+    if assets is not None:
+        for code, years in assets.items():
+            try:
+                assets[code] = float(years)
+            except (TypeError, ValueError):
+                assets[code] = 0
+            if not 0 < assets[code] <= 50:
+                errors.append(f"Useful life of {code} must be more than 0 and at most 50 years.")
+        new["assetTypes"] = assets
+    tickets = items("ticketCategories")
+    if tickets is not None:
+        for code, queue in tickets.items():
+            if code not in ICC_CATEGORIES and queue not in TICKET_QUEUES:
+                errors.append(f"Choose the team that handles {code}.")
+        new["ticketCategories"] = {**{k: v for k, v in tickets.items() if k not in ICC_CATEGORIES}, **{k: "ICC" for k in ICC_CATEGORIES}}
+
+
 @router.put("/admin/settings/{section}")
-async def save_section(section: str, request: Request, user: dict = Depends(require_role(*SA))):
-    """Super Admin only, every change logged. Workflows in particular: approvers cannot change the
-    rules that govern their own approvals."""
+async def save_section(section: str, request: Request, user: dict = Depends(require_role(*USER_ADMINS))):
+    """Every change is logged. Security and integrations are for the Super Admin only."""
     s = system_settings()
-    if section not in ("passwordPolicy", "lockout", "mfa", "session", "company", "workflows", "integrations"):
+    if section not in BUSINESS_SECTIONS + ("passwordPolicy", "lockout", "mfa", "session", "integrations"):
         raise ApiError(404, "Unknown settings section.")
+    if section not in BUSINESS_SECTIONS and not has_full_access(user):
+        raise ApiError(403, "Only a Super Admin can change security and integration settings.")
     b = await read_body(request)
     old = json.loads(json.dumps(s[section]))
     new = json.loads(json.dumps(old))
@@ -216,10 +266,20 @@ async def save_section(section: str, request: Request, user: dict = Depends(requ
             if mod not in new:
                 errors.append(f"Unknown workflow {mod}.")
                 continue
-            levels = int((conf or {}).get("levels", new[mod]["levels"]))
-            if mod == "leave" and levels not in (1, 2):
-                errors.append("Leave approval can have 1 or 2 levels.")
-            new[mod]["levels"] = levels
+            if mod == "leave":  # always manager -> HR -> director; only who the director is can be chosen
+                director_id = (conf or {}).get("directorId") or None
+                emp = db_store.employees.get(director_id or "")
+                if director_id and (not emp or emp.get("status") in ("INACTIVE", "TERMINATED", "EXITED")):
+                    errors.append("Choose an active employee as director.")
+                elif emp and not (db_store.users.get(emp.get("userId") or "") or {}).get("isActive", False):
+                    errors.append("The director needs an active HRMS login to approve requests.")
+                elif emp and director_id != old["leave"].get("directorId") and director_id == my_employee_id(user) and not has_full_access(user):
+                    errors.append("You cannot make yourself the director. Another admin has to do this.")
+                new[mod] = {"directorId": director_id}
+                continue
+            new[mod]["levels"] = int((conf or {}).get("levels", new[mod]["levels"]))
+    elif section == "categories":
+        _clean_categories(b, new, errors)
     elif section == "integrations":
         sec = _secrets()
         for name, conf in (b or {}).items():
@@ -244,7 +304,7 @@ async def save_section(section: str, request: Request, user: dict = Depends(requ
 
 
 @router.post("/admin/integrations/{name}/test")
-async def test_integration(name: str, user: dict = Depends(require_role(*SA))):
+async def test_integration(name: str, user: dict = Depends(require_full_access)):
     import os
     s = system_settings()["integrations"]
     if name not in s:
@@ -277,11 +337,11 @@ async def roles_matrix(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS
     for module in MATRIX:
         w, r = write_roles(module), read_roles(module)
         out.append({"module": module, "access": {role: ("READ_WRITE" if role in w else "READ_ONLY" if role in r else "NO_ACCESS") for role in PRIVILEGED}})
-    return {"matrix": out, "overrides": module_overrides(), "canEdit": user.get("role") in SA}
+    return {"matrix": out, "overrides": module_overrides(), "canEdit": has_full_access(user)}
 
 
 @router.put("/admin/roles/{role}/permissions")
-async def set_permissions(role: str, request: Request, user: dict = Depends(require_role(*SA))):
+async def set_permissions(role: str, request: Request, user: dict = Depends(require_full_access)):
     from app.auth.module_access import MATRIX, NO_ADMIN_MODULES
     if role not in PRIVILEGED:
         raise ApiError(400, "Unknown role.")
@@ -333,13 +393,13 @@ async def create_user(request: Request, user: dict = Depends(require_role(*USER_
         errors.append("Choose a valid role.")
     if emp_id and emp_id == my_employee_id(user):
         errors.append("You cannot create a login for yourself.")
-    if role in ("SUPER_ADMIN", "ADMIN") and user.get("role") not in SA:
-        errors.append("Only a Super Admin can create Super Admin / Admin logins.")
+    if role in ("SUPER_ADMIN", "ADMIN") and not has_full_access(user):
+        errors.append("Only a Super Admin or an Admin with full access can create Super Admin / Admin logins.")
     if emp and any(u.get("employeeId") == emp_id for u in db_store.users.values()):
         errors.append(f"{emp.get('firstName')} {emp.get('lastName')} already has a login; one person, one login.")
-    email = js_str(b.get("email") or (emp or {}).get("workEmail") or "").strip().lower()
+    email = js_str(b.get("email") or (emp or {}).get("workEmail") or (emp or {}).get("personalEmail") or "").strip().lower()
     if not EMAIL_RE.match(email):
-        errors.append("A valid work email is required.")
+        errors.append("A valid email is required.")
     elif GENERIC_LOCALPARTS.match(email.split("@")[0]):
         errors.append("Generic or shared logins (admin@, hr1@, info@ ...) are not allowed; use the person's own email.")
     elif db_store.find_user_by_email(email):
@@ -365,17 +425,17 @@ async def change_role(uid: str, request: Request, user: dict = Depends(require_r
         raise ApiError(404, "User not found.")
     if uid == user["_id"] or (target.get("employeeId") and target["employeeId"] == my_employee_id(user)):
         audit(user, "SELF_ROLE_CHANGE_BLOCKED", "ADMIN", "User", uid, {"requestedRole": (await read_body(request)).get("role")})
-        raise ApiError(403, "You cannot change your own role. Another Super Admin must do it.")
+        raise ApiError(403, "You cannot change your own role. Another administrator must do it.")
     role = (await read_body(request)).get("role")
     if role not in ROLES:
         raise ApiError(400, "Choose a valid role.")
     if role == target.get("role"):
         raise ApiError(400, "The user already has this role.")
-    if user.get("role") not in SA:
-        # Admins request; a Super Admin approves (second approval)
+    if not has_full_access(user):
+        # Admins request; someone with full access approves (second approval)
         target["pendingRoleChange"] = {"role": role, "requestedBy": actor_name(user), "requestedByUserId": user["_id"], "requestedAt": now_iso()}
         for u in db_store.users.values():
-            if u.get("role") in SA and u["_id"] != user["_id"]:
+            if has_full_access(u) and u["_id"] != user["_id"]:
                 notify_user(u["_id"], "Role change to approve", f"{target.get('email')}: {target.get('role')} → {role}", "ADMIN")
         audit(user, "ROLE_CHANGE_REQUESTED", "ADMIN", "User", uid, {"changes": [{"field": "role", "oldValue": target.get("role"), "newValue": role}]})
         return {"user": _user_row(target), "pendingApproval": True}
@@ -387,7 +447,7 @@ async def change_role(uid: str, request: Request, user: dict = Depends(require_r
 
 
 @router.post("/admin/users/{uid}/role/approve")
-async def approve_role(uid: str, request: Request, user: dict = Depends(require_role(*SA))):
+async def approve_role(uid: str, request: Request, user: dict = Depends(require_full_access)):
     target = db_store.users.get(uid)
     pending = (target or {}).get("pendingRoleChange")
     if not pending:
@@ -411,8 +471,8 @@ async def set_status(uid: str, request: Request, user: dict = Depends(require_ro
         raise ApiError(404, "User not found.")
     if uid == user["_id"]:
         raise ApiError(403, "You cannot deactivate or reactivate your own login.")
-    if target.get("role") in SA and user.get("role") not in SA:
-        raise ApiError(403, "Only a Super Admin can change a Super Admin login.")
+    if has_full_access(target) and not has_full_access(user):
+        raise ApiError(403, "Only a Super Admin or an Admin with full access can change this login.")
     active = bool((await read_body(request)).get("isActive"))
     old = target.get("isActive", True)
     target["isActive"] = active
@@ -480,7 +540,7 @@ def _bindings():
 
 
 @router.get("/admin/backup")
-async def backup(user: dict = Depends(require_role(*SA))):
+async def backup(user: dict = Depends(require_full_access)):
     bindings, entries_of = _bindings()
     data = {"_meta": {"createdAt": now_iso(), "createdBy": user.get("email"), "format": "vetan-hrms-backup-v1"}}
     counts = {}
@@ -494,7 +554,7 @@ async def backup(user: dict = Depends(require_role(*SA))):
 
 
 @router.post("/admin/restore")
-async def restore(request: Request, user: dict = Depends(require_role(*SA))):
+async def restore(request: Request, user: dict = Depends(require_full_access)):
     b = await read_body(request)
     if b.get("confirm") != "RESTORE":
         raise ApiError(400, 'Type RESTORE to confirm; this replaces all current data.')

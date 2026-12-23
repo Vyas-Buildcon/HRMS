@@ -5,7 +5,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.auth.security import compare_password, generate_token, hash_password, require_auth
+from app.auth.security import compare_password, generate_token, has_full_access, hash_password, require_auth
 from app.errors import ApiError
 from app.routes.common import (
     EMAIL_RE,
@@ -123,7 +123,8 @@ async def login(request: Request):
 
     user["failedLogins"] = 0
     mfa = system_settings()["mfa"]
-    if user.get("mfaEnabled") or (mfa.get("enabled") and user.get("role") in (mfa.get("roles") or [])):
+    if user.get("mfaEnabled") or (mfa.get("enabled") and (
+            user.get("role") in (mfa.get("roles") or []) or (has_full_access(user) and "SUPER_ADMIN" in (mfa.get("roles") or [])))):
         record_login(email, user, True, "PASSWORD_OK_MFA_PENDING", ip)
         return await _start_mfa(user)
     user["lastLoginAt"] = now_iso()

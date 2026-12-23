@@ -252,12 +252,12 @@ async def ai_raise_ticket(request: Request, user: dict = Depends(require_auth)):
     query = s(body.get("query") or body.get("prompt") or "Unresolved Policy Query").strip()
     name = f"{user.get('firstName')} {user.get('lastName')}"
 
-    from app.routes.helpdesk import CATEGORY_QUEUE, _migrate, settings as hd_settings
+    from app.routes.helpdesk import _migrate, settings as hd_settings, ticket_categories
     from datetime import datetime, timedelta, timezone
     _migrate()
     tid = f"tkt_{now_ms()}_{rand_base36(4)}"
     ticket = {"_id": tid, "ticketNumber": f"HR-TKT-{len(modules_store.tickets) + 1001}", "employeeId": user.get("employeeId"),
-              "employeeName": name, "raisedByUserId": user["_id"], "category": "POLICY", "queue": CATEGORY_QUEUE["POLICY"], "confidential": False,
+              "employeeName": name, "raisedByUserId": user["_id"], "category": "POLICY", "queue": ticket_categories().get("POLICY", "HR"), "confidential": False,
               "subject": f"Policy query: {query[:50]}{'...' if len(query) > 50 else ''}",
               "description": f'Raised via the HR assistant for the query: "{query}"', "priority": "MEDIUM", "status": "OPEN",
               "createdAt": now_iso(), "dueAt": (datetime.now(timezone.utc) + timedelta(hours=hd_settings()["slaHours"]["MEDIUM"])).isoformat().replace("+00:00", "Z"),

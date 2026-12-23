@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
+import { SalaryFields, emptySalary } from '../components/common/SalaryFields';
 import { useAuth } from '../context/AuthContext';
 import { onboardingQueueService } from '../services/onboardingQueueService';
-import { canWrite } from '../utils/access';
+import { employeeService } from '../services/employeeService';
+import { apiErrorMessages, canWrite, canWriteMaster } from '../utils/access';
 import { OnboardingQueueItem, OnboardingQueueStats, SectionReview } from '../types/onboardingQueue';
 import {
   UserPlus,
@@ -36,8 +38,11 @@ const ALL_SECTION_KEYS = [
   'pfEsi',
   'incomeTax',
   'insuranceNominee',
+  'experienceEducation',
   'documents',
 ];
+
+const TOTAL_SECTIONS = ALL_SECTION_KEYS.length;
 
 const SECTION_TITLES_MAP: Record<string, string> = {
   core: 'Section 1: Core Profile',
@@ -47,12 +52,13 @@ const SECTION_TITLES_MAP: Record<string, string> = {
   pfEsi: 'Section 5: Provident Fund (PF)',
   incomeTax: 'Section 6: Income Tax Declaration',
   insuranceNominee: 'Section 7: Insurance & Nominee',
-  documents: 'Section 8: Documents Upload',
+  experienceEducation: 'Section 8: Work Experience & Education',
+  documents: 'Section 9: Documents Upload',
 };
 
 const getClearedSectionCount = (item?: OnboardingQueueItem | null): number => {
   if (!item) return 0;
-  if (item.status === 'VERIFIED') return 8;
+  if (item.status === 'VERIFIED') return TOTAL_SECTIONS;
   if (!item.sectionReviews) return 0;
   return ALL_SECTION_KEYS.filter((key) => item.sectionReviews?.[key]?.status === 'VERIFIED').length;
 };
@@ -91,7 +97,36 @@ export const OnboardingQueuePage: React.FC = () => {
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
-  // Approval Confirmation Box state (when all 8 sections are cleared)
+  // Correct a joiner's work / personal email (HR and admins)
+  const [emailEdit, setEmailEdit] = useState<{ employeeId: string; name: string; workEmail: string; personalEmail: string } | null>(null);
+  const [emailErrors, setEmailErrors] = useState<string[]>([]);
+  const [emailBusy, setEmailBusy] = useState(false);
+  const saveEmails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailEdit) return;
+    setEmailBusy(true);
+    setEmailErrors([]);
+    try {
+      const res = await employeeService.updateEmployee(emailEdit.employeeId, {
+        workEmail: emailEdit.workEmail.trim(),
+        personalEmail: emailEdit.personalEmail.trim(),
+      });
+      setEmailEdit(null);
+      setActionSuccessMsg(
+        `Emails of ${emailEdit.name} saved.` +
+          (res.loginEmail ? ` They now sign in with ${res.loginEmail}.` : '') +
+          (res.invite ? ` A new onboarding link was sent to ${res.invite.sentTo}; the earlier link no longer works.` : '')
+      );
+      await fetchQueue();
+      setTimeout(() => setActionSuccessMsg(null), 8000);
+    } catch (err) {
+      setEmailErrors(apiErrorMessages(err, 'The emails could not be saved.'));
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  // Approval Confirmation Box state (when all sections are cleared)
   const [confirmApproveSub, setConfirmApproveSub] = useState<OnboardingQueueItem | null>(null);
 
   // Consolidated Revision Modal state (sends exactly 1 email with all review points)
@@ -132,7 +167,7 @@ export const OnboardingQueuePage: React.FC = () => {
         setSelectedSub(res.submission);
         const sectionTitle = SECTION_TITLES_MAP[sectionKey] || sectionKey;
         if (res.allCleared) {
-          setActionSuccessMsg(`All 8 sections cleared! Click "Approve" to confirm final approval.`);
+          setActionSuccessMsg(`All ${TOTAL_SECTIONS} sections cleared! Click "Approve" to confirm final approval.`);
         } else {
           setActionSuccessMsg(`${sectionTitle} approved & cleared!`);
         }
@@ -394,7 +429,7 @@ export const OnboardingQueuePage: React.FC = () => {
                       <span>·</span>
                       <span>{item.department}</span>
                       <span>·</span>
-                      <span className="font-mono">{item.workEmail || item.personalEmail}</span>
+                      <span className="font-mono">{item.workEmail || item.personalEmail || 'No email'}</span>
                     </div>
 
                     {item.rejectionRemarks && item.status === 'NEEDS_CORRECTION' && (
@@ -414,27 +449,40 @@ export const OnboardingQueuePage: React.FC = () => {
                       <div className="text-right mr-2 hidden sm:block">
                         <span className="text-[10px] font-bold uppercase text-slate-400">Sections Cleared</span>
                         <p className="text-xs font-bold text-slate-800 font-mono">
-                          {cleared} / 8 Cleared
+                          {cleared} / {TOTAL_SECTIONS} Cleared
                         </p>
                         <div className="w-24 bg-slate-100 rounded-full h-1.5 mt-1 overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all ${
-                              cleared === 8 ? 'bg-emerald-600' : 'bg-slate-900'
+                              cleared === TOTAL_SECTIONS ? 'bg-emerald-600' : 'bg-slate-900'
                             }`}
-                            style={{ width: `${(cleared / 8) * 100}%` }}
+                            style={{ width: `${(cleared / TOTAL_SECTIONS) * 100}%` }}
                           />
                         </div>
                       </div>
                     );
                   })()}
 
-                  {canEditQueue && getClearedSectionCount(item) === 8 && item.status !== 'VERIFIED' && (
+                  {canEditQueue && getClearedSectionCount(item) === TOTAL_SECTIONS && item.status !== 'VERIFIED' && (
                     <button
                       onClick={() => setConfirmApproveSub(item)}
                       className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Approve
+                    </button>
+                  )}
+
+                  {canWriteMaster(user?.role) && item.employeeId && item.userId !== user?.id && (
+                    <button
+                      onClick={() => {
+                        setEmailErrors([]);
+                        setEmailEdit({ employeeId: item.employeeId, name: item.employeeName, workEmail: item.workEmail || '', personalEmail: item.personalEmail || '' });
+                      }}
+                      className="px-3.5 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      Edit emails
                     </button>
                   )}
 
@@ -454,6 +502,43 @@ export const OnboardingQueuePage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {emailEdit && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Edit emails">
+          <form onSubmit={saveEmails} className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <h3 className="text-base font-bold text-slate-900">Edit emails of {emailEdit.name}</h3>
+            <label className="block text-xs font-semibold text-slate-700">
+              Work Email (optional)
+              <input
+                type="email"
+                value={emailEdit.workEmail}
+                onChange={(e) => setEmailEdit({ ...emailEdit, workEmail: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-normal"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-slate-700">
+              Personal Email{emailEdit.workEmail.trim() ? '' : ' *'}
+              <input
+                type="email"
+                required={!emailEdit.workEmail.trim()}
+                value={emailEdit.personalEmail}
+                onChange={(e) => setEmailEdit({ ...emailEdit, personalEmail: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-normal"
+              />
+            </label>
+            <p className="text-[11px] text-slate-500">
+              They sign in with the work email, or with the personal email if there is no work email. If they have not set a password yet, a new onboarding link is sent there.
+            </p>
+            {emailErrors.length > 0 && <p role="alert" className="text-xs text-rose-700">{emailErrors.join(' ')}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEmailEdit(null)} className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+              <button type="submit" disabled={emailBusy} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-hover text-white disabled:opacity-50 cursor-pointer">
+                {emailBusy ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Review Dossier Drawer / Modal */}
       {selectedSub && (
@@ -495,13 +580,13 @@ export const OnboardingQueuePage: React.FC = () => {
                       <div className="w-48 bg-slate-200 rounded-full h-2 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${
-                            cleared === 8 ? 'bg-emerald-600' : 'bg-slate-900'
+                            cleared === TOTAL_SECTIONS ? 'bg-emerald-600' : 'bg-slate-900'
                           }`}
-                          style={{ width: `${(cleared / 8) * 100}%` }}
+                          style={{ width: `${(cleared / TOTAL_SECTIONS) * 100}%` }}
                         />
                       </div>
                       <span className="text-xs font-mono font-bold text-slate-800">
-                        {cleared} / 8 Sections Cleared
+                        {cleared} / {TOTAL_SECTIONS} Sections Cleared
                       </span>
                     </div>
                   );
@@ -526,9 +611,9 @@ export const OnboardingQueuePage: React.FC = () => {
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                All Sections (1–8)
+                All Sections (1–{TOTAL_SECTIONS})
                 <span className="w-4 h-4 rounded-full bg-slate-100 text-[10px] flex items-center justify-center font-mono font-bold text-slate-700">
-                  8
+                  {TOTAL_SECTIONS}
                 </span>
               </button>
 
@@ -551,7 +636,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                Documents (Section 8)
+                Documents (Section 9)
                 <span className="w-4 h-4 rounded-full bg-slate-100 text-[10px] flex items-center justify-center font-mono font-bold text-slate-700">
                   {selectedSub.documents?.length || 0}
                 </span>
@@ -560,8 +645,8 @@ export const OnboardingQueuePage: React.FC = () => {
 
             {/* Drawer Body with Per-Section Review Dossier */}
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              {/* If All 8 sections cleared, show prominent Approve banner */}
-              {getClearedSectionCount(selectedSub) === 8 && selectedSub.status !== 'VERIFIED' && (
+              {/* If all sections cleared, show prominent Approve banner */}
+              {getClearedSectionCount(selectedSub) === TOTAL_SECTIONS && selectedSub.status !== 'VERIFIED' && (
                 <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs animate-in fade-in">
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
@@ -569,7 +654,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     </div>
                     <div>
                       <p className="font-bold text-emerald-950 text-sm">
-                        All 8 Sections Audited & Cleared!
+                        All {TOTAL_SECTIONS} Sections Audited & Cleared!
                       </p>
                       <p className="text-emerald-700 text-xs mt-0.5">
                         Candidate dossier has passed all section reviews. Click Approve to finalize.
@@ -634,21 +719,21 @@ export const OnboardingQueuePage: React.FC = () => {
                   <div className="flex items-center gap-2.5">
                     <div
                       className={`w-8 h-8 rounded-xl flex items-center justify-center font-mono font-bold text-xs ${
-                        cleared === 8 ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-800'
+                        cleared === TOTAL_SECTIONS ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-800'
                       }`}
                     >
-                      {cleared === 8 ? <Check className="w-4 h-4 text-emerald-600" /> : `${cleared}/8`}
+                      {cleared === TOTAL_SECTIONS ? <Check className="w-4 h-4 text-emerald-600" /> : `${cleared}/${TOTAL_SECTIONS}`}
                     </div>
                     <div>
                       <p className="text-xs font-bold text-slate-900">
-                        {cleared === 8 ? 'All 8 Sections Approved & Cleared!' : `${cleared} of 8 Sections Cleared`}
+                        {cleared === TOTAL_SECTIONS ? `All ${TOTAL_SECTIONS} Sections Approved & Cleared!` : `${cleared} of ${TOTAL_SECTIONS} Sections Cleared`}
                       </p>
                       <p className="text-[11px] text-slate-500">
-                        {cleared === 8
+                        {cleared === TOTAL_SECTIONS
                           ? 'Ready for final confirmation approval'
                           : needsCorr > 0
                           ? `${needsCorr} section(s) require candidate revision`
-                          : `${8 - cleared} section${8 - cleared === 1 ? '' : 's'} remaining to audit`}
+                          : `${TOTAL_SECTIONS - cleared} section${TOTAL_SECTIONS - cleared === 1 ? '' : 's'} remaining to audit`}
                       </p>
                     </div>
                   </div>
@@ -668,7 +753,7 @@ export const OnboardingQueuePage: React.FC = () => {
 
                 {!canEditQueue ? (
                   <span className="text-[11px] font-semibold text-slate-500">Read-only access</span>
-                ) : getClearedSectionCount(selectedSub) === 8 && selectedSub.status !== 'VERIFIED' ? (
+                ) : getClearedSectionCount(selectedSub) === TOTAL_SECTIONS && selectedSub.status !== 'VERIFIED' ? (
                   <button
                     onClick={() => setConfirmApproveSub(selectedSub)}
                     className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-xs cursor-pointer"
@@ -676,7 +761,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     <CheckCircle2 className="w-4 h-4" />
                     Approve
                   </button>
-                ) : getClearedSectionCount(selectedSub) < 8 ? (
+                ) : getClearedSectionCount(selectedSub) < TOTAL_SECTIONS ? (
                   <button
                     onClick={() => handleApproveAllSections(selectedSub._id)}
                     disabled={isVerifying}
@@ -684,7 +769,7 @@ export const OnboardingQueuePage: React.FC = () => {
                     title="Approve and clear all remaining sections at once"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Clear All Remaining ({8 - getClearedSectionCount(selectedSub)})
+                    Clear All Remaining ({TOTAL_SECTIONS - getClearedSectionCount(selectedSub)})
                   </button>
                 ) : null}
 
@@ -720,7 +805,7 @@ export const OnboardingQueuePage: React.FC = () => {
             <div className="p-6 space-y-4">
               <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 text-xs text-emerald-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>All <strong>8 of 8 sections</strong> have been audited and cleared.</span>
+                <span>All <strong>{TOTAL_SECTIONS} of {TOTAL_SECTIONS} sections</strong> have been audited and cleared.</span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Are you sure you want to approve this candidate&apos;s onboarding dossier? This will officially verify all their records, activate their employee profile in the company directory, and finalize their onboarding process.
@@ -1122,6 +1207,9 @@ const ProfileDossier: React.FC<{
   const legacyStat = sd.statutory || {};
   const tax = sd.incomeTax || sd.identityTax || {};
   const ins = sd.insuranceNominee || {};
+  const expEdu = sd.experienceEducation || {};
+  const workExperience: any[] = Array.isArray(expEdu.workExperience) ? expEdu.workExperience : [];
+  const education: any[] = Array.isArray(expEdu.education) ? expEdu.education : [];
   const dependents: any[] = Array.isArray(ins.dependents) ? ins.dependents : [];
   const icon = 'w-4 h-4 text-slate-700';
 
@@ -1155,6 +1243,7 @@ const ProfileDossier: React.FC<{
               label="Date of Birth / Gender"
               value={`${core.dob || sd.personal?.dob || '—'} / ${core.gender || sd.personal?.gender || '—'}`}
             />
+            <DossierItem label="Marital Status" value={core.maritalStatus} />
             <DossierItem label="Phone Number" value={core.phone || sub.phone} mono />
             <DossierItem label="Alternate Number" value={core.alternatePhone} mono />
             <DossierItem label="Personal Email" value={core.personalEmail || sub.personalEmail} mono />
@@ -1319,14 +1408,49 @@ const ProfileDossier: React.FC<{
               value={ins.nominee ? `${ins.nominee.relationship} · ${ins.nominee.dob}` : undefined}
             />
           </SectionCard>
+
+          {/* 8. Work Experience and Education */}
+          <SectionCard
+            sectionKey="experienceEducation"
+            title="8. Work Experience and Education"
+            icon={<Building className={icon} />}
+            review={reviews.experienceEducation}
+            onApprove={onApprove}
+            onRequestRevision={onRequestRevision}
+            isLoading={loadingKey === 'experienceEducation'}
+          >
+            <DossierItem
+              label="Previous Work Experience"
+              value={expEdu.hasExperience === 'YES' ? 'Yes' : expEdu.hasExperience === 'NO' ? 'No (fresher)' : undefined}
+              wide
+            />
+            {workExperience.map((x, i) => (
+              <DossierItem
+                key={x.id || i}
+                label={`Employer ${i + 1}`}
+                value={[x.company, x.designation, `${x.fromDate} to ${x.toDate}`, x.reasonForLeaving && `Reason for leaving: ${x.reasonForLeaving}`]
+                  .filter(Boolean)
+                  .join(' · ')}
+                wide
+              />
+            ))}
+            {education.map((x, i) => (
+              <DossierItem
+                key={x.id || i}
+                label={`Qualification ${i + 1}`}
+                value={[x.level, x.course, x.institution, x.yearOfPassing, x.score].filter(Boolean).join(' · ')}
+                wide
+              />
+            ))}
+          </SectionCard>
         </>
       )}
 
       {showDocuments && (
-        /* 8. Documents Upload */
+        /* 9. Documents Upload */
         <SectionCard
           sectionKey="documents"
-          title="8. Documents Upload"
+          title="9. Documents Upload"
           icon={<FileText className={icon} />}
           review={reviews.documents}
           onApprove={onApprove}

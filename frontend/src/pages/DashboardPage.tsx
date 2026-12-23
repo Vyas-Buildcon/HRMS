@@ -40,7 +40,7 @@ interface DashboardPageProps {
 
 interface OperationalQueueItem {
   id: string;
-  category: 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE' | 'EXPENSES';
+  category: 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE';
   title: string;
   person: string;
   department?: string;
@@ -187,13 +187,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
 
   // Live HR Operational Queue state
   const [operationalQueue, setOperationalQueue] = useState<OperationalQueueItem[]>([]);
-  const [queueFilter, setQueueFilter] = useState<'ALL' | 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE' | 'EXPENSES'>('ALL');
+  const [queueFilter, setQueueFilter] = useState<'ALL' | 'ONBOARDING' | 'DOCUMENTS' | 'LEAVE'>('ALL');
   const [hrStats, setHrStats] = useState({
     headcount: 0,
     pendingOnboarding: 0,
     pendingDocuments: 0,
     pendingLeaves: 0,
-    pendingExpenses: 0,
     presentToday: 0,
     assets: 0,
     openTickets: 0,
@@ -207,11 +206,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
     const loadHRData = async () => {
       setIsQueueLoading(true);
       try {
-        const [onbRes, docRes, leaveRes, expRes, attRes, assetRes, ticketRes] = await Promise.allSettled([
+        const [onbRes, docRes, leaveRes, attRes, assetRes, ticketRes] = await Promise.allSettled([
           onboardingQueueService.getQueue(),
           documentService.getDocuments({ status: 'PENDING' }),
           modulesService.getLeaveRequests({ status: 'PENDING' }),
-          modulesService.getExpenses({ status: 'PENDING' }),
           attendanceService.getAttendance({ date: new Date().toISOString().split('T')[0] }),
           modulesService.getAssets(),
           modulesService.getHrRequests('OPEN'),
@@ -232,7 +230,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                     ? 'New Hire Dossier (Pending Verification)'
                     : s.status === 'NEEDS_CORRECTION'
                     ? 'Onboarding Dossier (Corrections Requested)'
-                    : `New Hire Onboarding (Step ${s.currentStep || 1}/8)`,
+                    : `New Hire Onboarding (Step ${s.currentStep || 1}/9)`,
                 person: `${s.employeeName} (${s.designation || 'New Joiner'})`,
                 department: s.department,
                 time: s.submittedAt ? new Date(s.submittedAt).toLocaleDateString() : 'In Progress',
@@ -278,23 +276,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           });
         }
 
-        // 4. Pending Expenses
-        if (expRes.status === 'fulfilled' && expRes.value.claims) {
-          expRes.value.claims.forEach((e) => {
-            items.push({
-              id: e._id,
-              category: 'EXPENSES',
-              title: `Expense Claim: ${e.title} (₹${e.amount})`,
-              person: `${e.employeeName} · ${e.category}`,
-              department: e.department || 'Operations',
-              time: e.submittedAt ? new Date(e.submittedAt).toLocaleDateString() : 'Recent',
-              status: e.status,
-              action: 'Process Claim',
-              tab: 'expenses',
-            });
-          });
-        }
-
         if (!cancelled) {
           setOperationalQueue(items);
           setHrStats({
@@ -307,7 +288,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 : 0,
             pendingDocuments: docRes.status === 'fulfilled' ? docRes.value.documents?.length || 0 : 0,
             pendingLeaves: leaveRes.status === 'fulfilled' ? leaveRes.value.requests?.length || 0 : 0,
-            pendingExpenses: expRes.status === 'fulfilled' ? expRes.value.claims?.length || 0 : 0,
             presentToday: attRes.status === 'fulfilled' ? attRes.value.stats?.todayPresent || 0 : 0,
             assets: assetRes.status === 'fulfilled' ? assetRes.value.assets?.length || 0 : 0,
             openTickets: ticketRes.status === 'fulfilled' ? ticketRes.value.requests?.length || 0 : 0,
@@ -395,10 +375,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           {
             id: 'LEAVE',
             label: `Leaves (${operationalQueue.filter((i) => i.category === 'LEAVE').length})`,
-          },
-          {
-            id: 'EXPENSES',
-            label: `Expenses (${operationalQueue.filter((i) => i.category === 'EXPENSES').length})`,
           },
         ].map((f) => (
           <button
@@ -632,8 +608,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span className="text-xs font-semibold">Pending Approvals</span>
                 <CalendarCheck className="w-4 h-4 text-blue-500" />
               </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.pendingLeaves + hrStats.pendingExpenses}</p>
-              <p className="text-[11px] text-slate-500 mt-2">Leaves, Claims & Advances</p>
+              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">{hrStats.pendingLeaves}</p>
+              <p className="text-[11px] text-slate-500 mt-2">Leave requests</p>
             </div>
           </div>
 
@@ -824,8 +800,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
 
                 <p className="text-xs text-blue-800 leading-relaxed">
                   As an HR user, you have complete authority to manage employee
-                  lifecycle, verify onboarding documents, approve leave and
-                  expense claims, and run operational payroll.
+                  lifecycle, verify onboarding documents, approve leave
+                  and run operational payroll.
                 </p>
 
                 <p className="text-xs text-blue-700 font-medium">
@@ -998,7 +974,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       {role === 'FINANCE' && (
         <div className="space-y-6">
           {/* Executive Finance KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div
               onClick={() => onNavigateTab('payroll')}
               className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-primary hover:shadow-sm transition"
@@ -1014,22 +990,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 <span>{workforce.total} Employees</span>
                 <span className="text-slate-300">·</span>
                 <span>Net Disbursed</span>
-              </div>
-            </div>
-
-            <div
-              onClick={() => onNavigateTab('expenses')}
-              className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-amber-400 hover:shadow-sm transition"
-            >
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-semibold">Pending Expense Claims</span>
-                <Receipt className="w-4 h-4 text-amber-500" />
-              </div>
-              <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-                —
-              </p>
-              <div className="flex items-center gap-1.5 mt-2 text-[11px] text-amber-600 font-medium">
-                <span>{hrStats.pendingExpenses} Claims Awaiting Finance Review</span>
               </div>
             </div>
 
@@ -1069,7 +1029,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
           {/* Quick Finance Actions */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
             <h3 className="text-sm font-bold text-slate-900 mb-3">Finance Operations & Disbursal Hub</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => onNavigateTab('payroll')}
@@ -1081,19 +1041,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 </div>
                 <p className="text-xs font-bold text-slate-900 group-hover:text-white">Run Monthly Payroll</p>
                 <p className="text-[10px] text-slate-500 group-hover:text-blue-100 mt-0.5">Calculate earnings & generate slips</p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onNavigateTab('expenses')}
-                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-amber-600 hover:text-white hover:border-amber-600 transition-all text-left group cursor-pointer"
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <Receipt className="w-4 h-4 text-amber-500 group-hover:text-white" />
-                  <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
-                </div>
-                <p className="text-xs font-bold text-slate-900 group-hover:text-white">Review Expense Claims</p>
-                <p className="text-[10px] text-slate-500 group-hover:text-amber-100 mt-0.5">Approve claims & payouts</p>
               </button>
 
               <button
@@ -1312,7 +1259,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
 
             <div
-              onClick={() => onNavigateTab('expenses')}
+              onClick={() => onNavigateTab('finance')}
               className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-amber-400 hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between text-slate-500">
@@ -1369,7 +1316,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </button>
               <button
                 type="button"
-                onClick={() => onNavigateTab('expenses')}
+                onClick={() => onNavigateTab('finance')}
                 className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 transition cursor-pointer"
               >
                 View Loan Recoveries

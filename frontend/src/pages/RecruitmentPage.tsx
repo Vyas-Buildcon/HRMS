@@ -67,7 +67,7 @@ const STAGE_LABEL: Record<string, string> = {
 };
 
 const REQ_STATUS: Record<string, { label: string; style: string }> = {
-  PENDING_APPROVAL: { label: 'Awaiting finance approval', style: 'bg-amber-100 text-amber-800' },
+  PENDING_APPROVAL: { label: 'Awaiting budget approval', style: 'bg-amber-100 text-amber-800' },
   APPROVED: { label: 'Approved · ready to publish', style: 'bg-blue-100 text-blue-800' },
   REJECTED: { label: 'Rejected', style: 'bg-rose-100 text-rose-800' },
   PUBLISHED: { label: 'Published', style: 'bg-emerald-100 text-emerald-800' },
@@ -199,10 +199,11 @@ export const RecruitmentPage: React.FC = () => {
   const isRecruiter = canWrite(role, 'recruitment'); // HR, Admin 1/2, Super Admin, Admin
   const canSeePipeline = canRead(role, 'recruitment'); // + Finance, Auditors (read only)
   const isManager = role === 'MANAGER';
-  const isApprover = ['FINANCE', 'SUPER_ADMIN', 'ADMIN'].includes(role || '');
+  const isApprover = ['FINANCE', 'SUPER_ADMIN', 'ADMIN'].includes(role || ''); // offers above the salary band
+  const approvesBudgets = isApprover || !!user?.isDirector;
   const canHire = canWriteMaster(role);
   const canRaise = isRecruiter || isManager;
-  const seesRequisitions = canRaise || isApprover || role === 'AUDITORS';
+  const seesRequisitions = canRaise || approvesBudgets || role === 'AUDITORS';
   const seesCandidates = canSeePipeline || isManager;
 
   const [tab, setTab] = useState<Tab>(seesRequisitions ? 'requisitions' : 'referrals');
@@ -345,6 +346,7 @@ export const RecruitmentPage: React.FC = () => {
     joiningDate: dayOffset(30),
     validTill: dayOffset(7),
     location: '',
+    candidateAddress: '',
     reportingTo: '',
     notes: '',
     revisionReason: '',
@@ -510,6 +512,7 @@ export const RecruitmentPage: React.FC = () => {
       joiningDate: current?.joiningDate || dayOffset(30),
       validTill: current?.validTill || dayOffset(7),
       location: current?.location || job?.location || '',
+      candidateAddress: current?.candidateAddress || c.address || '',
       reportingTo: current?.reportingTo || job?.hiringManagerName || '',
       notes: current?.notes || '',
       revisionReason: '',
@@ -989,10 +992,10 @@ export const RecruitmentPage: React.FC = () => {
                   )}
                 </div>
                 <div className="flex gap-2 shrink-0">
-                  {isApprover && r.status === 'PENDING_APPROVAL' && isOwnRequisition(r) && (
+                  {approvesBudgets && r.status === 'PENDING_APPROVAL' && isOwnRequisition(r) && (
                     <span className="text-[11px] text-slate-500 italic self-center">Raised by you: another approver must review it</span>
                   )}
-                  {isApprover && r.status === 'PENDING_APPROVAL' && !isOwnRequisition(r) && (
+                  {approvesBudgets && r.status === 'PENDING_APPROVAL' && !isOwnRequisition(r) && (
                     <>
                       <button onClick={() => { setErrors([]); setReviewComment(''); setReviewing({ req: r, decision: 'APPROVED' }); }} className={actionBtn('bg-emerald-600 hover:bg-emerald-700 text-white')}>
                         Approve
@@ -1203,7 +1206,7 @@ export const RecruitmentPage: React.FC = () => {
       {/* ================================================================ modals */}
 
       {reqForm && (
-        <Modal title="Raise job requisition" subtitle="Goes to Finance for budget approval, then HR publishes it." onClose={closeAll} wide>
+        <Modal title="Raise job requisition" subtitle="Goes to the director and Finance for budget approval, then HR publishes it." onClose={closeAll} wide>
           <form onSubmit={submitRequisition} className="space-y-3 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Position / job title *">
@@ -1575,6 +1578,9 @@ export const RecruitmentPage: React.FC = () => {
                 <input value={offerForm.reportingTo} onChange={(e) => setOfferForm({ ...offerForm, reportingTo: e.target.value })} className={inputCls} />
               </Field>
             </div>
+            <Field label="Candidate's address" hint="Shown in the offer letter under the candidate's name. The company address comes from System Settings > Company.">
+              <textarea rows={2} maxLength={500} value={offerForm.candidateAddress} onChange={(e) => setOfferForm({ ...offerForm, candidateAddress: e.target.value })} className={inputCls} />
+            </Field>
             {offering.offer && ['SENT', 'DECLINED'].includes(offering.offer.status || '') && (
               <Field label="Reason for revision *" hint="The earlier offer is kept in the offer history as superseded.">
                 <input required value={offerForm.revisionReason} onChange={(e) => setOfferForm({ ...offerForm, revisionReason: e.target.value })} className={inputCls} />

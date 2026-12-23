@@ -1,3 +1,5 @@
+import type { EducationRecord, WorkExperience } from './onboardingForm';
+
 export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERN';
 export type EmploymentStatus = 'PERMANENT' | 'PROBATION' | 'TEMPORARY' | 'ACTIVE' | 'NOTICE' | 'TERMINATED' | 'ON_LEAVE' | 'EXITED' | 'INACTIVE';
 
@@ -53,6 +55,7 @@ export interface Employee {
   middleName?: string;
   lastName: string;
   gender: string;
+  maritalStatus?: string;
   dob: string;
   bloodGroup: string;
   personalEmail: string;
@@ -78,14 +81,15 @@ export interface Employee {
   currentAddress?: Address;
   permanentAddress?: Address;
   emergencyContact?: EmergencyContact;
+  workExperience?: WorkExperience[];
+  education?: EducationRecord[];
   bankInfo?: BankInformation;
   statutory?: StatutoryInformation;
   avatarUrl?: string;
   bio?: string;
   annualSalary?: number;
-  /** Annual Basic + DA and HRA entered at onboarding; annualSalary is their sum */
-  basicDa?: number;
-  hra?: number;
+  /** Yearly split HR entered when adding the employee */
+  joiningSalary?: { basicDa: number; hra: number; grossCtc: number };
   grade?: string;
   extension?: string;
   /** How much bank / statutory data the viewer gets: FULL, MASKED (e.g. auditors) or NONE (manager viewing a reportee). */

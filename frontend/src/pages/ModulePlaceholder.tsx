@@ -47,12 +47,6 @@ export const ModulePlaceholder: React.FC<ModulePlaceholderProps> = ({ moduleId, 
       desc: 'Configurable leave categories (Casual, Sick, Earned, Parental) with multi-level approval workflows.',
       highlights: ['Annual allocation & accrual', 'Manager & HR approval workflows', 'Leave encashment rules'],
     },
-    expenses: {
-      title: 'Expense Claims & Reimbursements',
-      phase: 'Expense Management',
-      desc: 'Employee expense submission with receipt attachment, managerial authorization, and OCR integration capability.',
-      highlights: ['Receipt upload support', 'Approval hierarchy', 'Reimbursement status tracking'],
-    },
     payroll: {
       title: 'Payroll & Compensation Management',
       phase: 'Payroll System',

@@ -23,7 +23,7 @@ MASTER_WRITE_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR")
 SENSITIVE_FULL_ROLES = ("HR", "FINANCE")
 # Roles that see salary figures of other employees. Admins manage the system, not salary data.
 SALARY_VIEW_ROLES = ("HR", "FINANCE", "AUDITORS")
-SALARY_FIELDS = ("annualSalary", "salaryRevisions", "salaryStructure", "salaryStructureId")
+SALARY_FIELDS = ("annualSalary", "joiningSalary", "salaryRevisions", "salaryStructure", "salaryStructureId")
 
 # Fields the employee directory shows to everyone.
 DIRECTORY_FIELDS = (
@@ -35,8 +35,8 @@ _MASK = "•"
 
 # What a manager never sees about a reportee: pay, bank, identity numbers and medical details
 TEAM_HIDDEN_FIELDS = (
-    "annualSalary", "bankInfo", "statutory", "salaryStructure", "pendingBankChange", "bankChangeHistory",
-    "bloodGroup", "medicalConditions", "medicalHistory", "disability", "allergies", "insurance",
+    "annualSalary", "joiningSalary", "bankInfo", "statutory", "salaryStructure", "pendingBankChange", "bankChangeHistory",
+    "maritalStatus", "bloodGroup", "medicalConditions", "medicalHistory", "disability", "allergies", "insurance",
 )
 
 

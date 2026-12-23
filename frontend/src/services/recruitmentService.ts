@@ -30,13 +30,14 @@ export interface OfferInput {
   joiningDate: string;
   validTill: string;
   location: string;
+  candidateAddress?: string;
   reportingTo?: string;
   notes?: string;
   revisionReason?: string;
 }
 
 export const recruitmentService = {
-  // Requisitions: manager raises -> finance approves budget -> HR publishes
+  // Requisitions: manager raises -> director or finance approves budget -> HR publishes
   getRequisitions: () => request<{ requisitions: Requisition[] }>('/recruitment/requisitions'),
   createRequisition: (data: Record<string, unknown>) =>
     post<{ success: boolean; requisition: Requisition; message: string }>('/recruitment/requisitions', data),

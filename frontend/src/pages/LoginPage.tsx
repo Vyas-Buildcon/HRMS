@@ -82,7 +82,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
           <form className="space-y-4" onSubmit={handleSubmit} hidden={!!otp}>
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                Work Email Address
+                Email Address
               </label>
               <div className="mt-1">
                 <input

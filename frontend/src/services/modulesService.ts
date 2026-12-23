@@ -2,7 +2,6 @@ import { request, API_BASE, getAuthToken } from './api';
 import {
   LeaveBalance,
   LeaveRequest,
-  ExpenseClaim,
   Payslip,
   TaxDeclaration,
   PolicyItem,
@@ -106,85 +105,6 @@ export const modulesService = {
       body: JSON.stringify({
         status,
         rejectionReason,
-      }),
-    });
-  },
-
-  // =============================================================
-  // EXPENSES
-  // =============================================================
-
-  getExpenses: async (params?: {
-    status?: string;
-    category?: string;
-    employeeId?: string;
-  }): Promise<{
-    claims: ExpenseClaim[];
-  }> => {
-    const query = new URLSearchParams();
-
-    if (params?.status) {
-      query.append('status', params.status);
-    }
-
-    if (params?.category) {
-      query.append('category', params.category);
-    }
-
-    if (params?.employeeId) {
-      query.append('employeeId', params.employeeId);
-    }
-
-    return request<{ claims: ExpenseClaim[] }>(
-      `/expenses?${query.toString()}`
-    );
-  },
-
-  submitExpense: async (data: {
-    targetEmployeeId?: string;
-    title: string;
-    category: string;
-    amount: number;
-    currency?: string;
-    expenseDate: string;
-    description: string;
-    receiptName?: string;
-  }): Promise<{
-    success: boolean;
-    claim: ExpenseClaim;
-  }> => {
-    return request<{
-      success: boolean;
-      claim: ExpenseClaim;
-    }>('/expenses', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
-
-  updateExpenseStatus: async (
-    id: string,
-    status:
-      | 'MANAGER_APPROVED'
-      | 'HR_APPROVED'
-      | 'REJECTED'
-      | 'REIMBURSED',
-    options?: {
-      rejectionReason?: string;
-      paymentReference?: string;
-    }
-  ): Promise<{
-    success: boolean;
-    claim: ExpenseClaim;
-  }> => {
-    return request<{
-      success: boolean;
-      claim: ExpenseClaim;
-    }>(`/expenses/${id}/status`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        status,
-        ...options,
       }),
     });
   },
