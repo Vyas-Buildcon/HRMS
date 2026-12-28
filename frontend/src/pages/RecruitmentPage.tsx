@@ -14,7 +14,7 @@ import {
   Requisition,
 } from '../types/modules';
 import { Department, Employee } from '../types/employee';
-import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole } from '../utils/access';
+import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole, addWithDuplicateCheck } from '../utils/access';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 import {
   AlertTriangle,
@@ -560,7 +560,7 @@ export const RecruitmentPage: React.FC = () => {
   // Same new-joiner form the onboarding queue used; the person lands in the onboarding queue with an invite.
   const submitConvert = async (data: NewJoinerData) => {
     if (!converting) return;
-    const res = await recruitmentService.convertToEmployee(converting._id, { ...data });
+    const res = await addWithDuplicateCheck((extra) => recruitmentService.convertToEmployee(converting._id, { ...data, ...extra }));
     closeAll();
     flash(res.message);
     await loadCandidates();

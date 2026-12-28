@@ -1,18 +1,26 @@
+from pathlib import Path
 from typing import Any, Optional
 
+import jwt
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.auth.module_access import require_read, require_write
 from app.auth.security import require_auth, require_role
+from app.config import JWT_SECRET
 from app.errors import ApiError
 from app.routes.common import (
+    DOCUMENTS,
     EMAIL_RE,
     SALUTATIONS,
     audit,
+    format_bytes,
     get_app_base_url,
     issue_invite,
     read_body,
+    read_fields_and_files,
+    save_upload,
+    stored_file_response,
     unusable_password_hash,
 )
 from app.services.mailer import build_onboarding_revision_email, send_mail
@@ -44,6 +52,14 @@ ONBOARDING_DOC_CATEGORY_MAP = {
     "EMPLOYMENT": "EMPLOYMENT",
     "BANKING": "EMPLOYMENT",
     "SIGNATURE": "LEGAL",
+}
+
+# Files accepted in the Documents step: extension -> content type
+ONBOARDING_FILE_TYPES = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
 }
 
 ALL_ONBOARDING_SECTIONS = [
@@ -111,7 +127,55 @@ def sync_onboarding_docs_to_repository(sub: dict, status: str, reason: Optional[
                 "uploadedAt": d.get("uploadedAt") or now,
                 "onboardingDocId": d.get("id"),
             }
+            if d.get("storedFileName"):
+                doc["storedFileName"] = d["storedFileName"]
+                doc["fileUrl"] = f"/api/documents/{repo_id}/download"
             db_store.documents[repo_id] = merge(doc, status_patch)
+
+
+def _upload_token(user: dict, saved: dict) -> str:
+    """Signed receipt for a stored file. The form sends it back on submit, so a file can only be
+    attached by the user who uploaded it, and nothing has to be saved between the two requests."""
+    return jwt.encode({"purpose": "onboarding_upload", "uploadedByUser": user["_id"], **saved}, JWT_SECRET, algorithm="HS256")
+
+
+def _read_upload_token(user: dict, token: Any) -> Optional[dict]:
+    try:
+        data = jwt.decode(js_str(token or ""), JWT_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        return None
+    if data.get("purpose") != "onboarding_upload" or data.get("uploadedByUser") != user["_id"]:
+        return None
+    return data
+
+
+def _submitted_documents(user: dict, sub: dict, items: Any, now: str) -> list:
+    """The submission's documents: newly uploaded files (uploadToken) and earlier ones kept as they are (id)."""
+    previous = {d.get("id"): d for d in sub.get("documents") or []}
+    docs = []
+    for d in items if isinstance(items, list) else []:
+        if not isinstance(d, dict):
+            continue
+        name = js_str(d.get("documentName") or "Document")
+        kept = previous.get(d.get("id")) if d.get("id") else None
+        if kept:
+            docs.append({**kept, "status": "PENDING"})
+            continue
+        upload = _read_upload_token(user, d.get("uploadToken"))
+        if not upload:
+            raise ApiError(400, f'The file for "{name}" was not received. Please refresh the page and upload it again.')
+        docs.append({
+            "id": f"doc_{Path(upload['storedFileName']).stem}",
+            "category": js_str(d.get("category") or "GENERAL"),
+            "documentName": name,
+            "fileName": upload["fileName"],
+            "fileSize": format_bytes(upload["size"]),
+            "fileType": upload["fileType"],
+            "storedFileName": upload["storedFileName"],
+            "uploadedAt": now,
+            "status": "PENDING",
+        })
+    return docs
 
 
 def find_onboarding_submission_by_user(user_id: str) -> Optional[dict]:
@@ -202,6 +266,10 @@ async def onboarding_me(user: dict = Depends(require_auth)):
         "rejectionRemarks": (sub or {}).get("rejectionRemarks"),
         "sectionReviews": (sub or {}).get("sectionReviews") if (sub or {}).get("sectionReviews") is not None else {},
         "draft": (sub or {}).get("sectionsData") if (sub or {}).get("sectionsData") is not None else {},
+        "documents": [
+            {**{k: d.get(k) for k in ("id", "documentName", "fileName", "fileSize", "fileType")}, "hasFile": bool(d.get("storedFileName"))}
+            for d in (sub or {}).get("documents") or []
+        ],
         "sections": [
             {"id": 1, "title": "Core Profile", "completed": current_step > 1},
             {"id": 2, "title": "Emergency Details", "completed": current_step > 2},
@@ -287,6 +355,29 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
     return {"success": True, "stepSaved": step, "nextStep": next_step}
 
 
+@router.post("/onboarding/documents")
+async def onboarding_upload_document(request: Request, user: dict = Depends(require_auth)):
+    """Stores one file of the Documents step. It joins the submission when the form is submitted."""
+    _, files = await read_fields_and_files(request)
+    upload = (files.get("file") or [None])[0]
+    if not upload:
+        raise ApiError(400, "Please attach the document file.")
+    content_type = ONBOARDING_FILE_TYPES.get(Path(upload.filename or "").suffix.lower())
+    if not content_type or upload.content_type != content_type:
+        raise ApiError(400, f'"{upload.filename}": only PDF, JPG or PNG files are allowed.')
+    if not upload.size:
+        raise ApiError(400, f'"{upload.filename}" is empty.')
+
+    saved = await save_upload(upload, DOCUMENTS)
+    token = _upload_token(user, {
+        "storedFileName": saved["storedFileName"],
+        "fileName": saved["originalName"],
+        "fileType": content_type,
+        "size": saved["size"],
+    })
+    return JSONResponse({"success": True, "uploadToken": token}, status_code=201)
+
+
 @router.post("/onboarding/complete")
 async def onboarding_complete(request: Request, user: dict = Depends(require_auth)):
     emp = db_store.employees.get(user.get("employeeId")) if user.get("employeeId") else None
@@ -306,20 +397,9 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
     is_fresher = data.get("isFresher") if data.get("isFresher") is not None else False
     now = now_iso()
 
-    docs = [
-        {
-            "id": f"doc_{sub['_id']}_{i + 1}",
-            "category": js_str(d.get("category") or "GENERAL"),
-            "documentName": js_str(d.get("documentName") or "Document"),
-            "fileName": js_str(d.get("fileName") or ""),
-            "fileSize": js_str(d.get("fileSize") or ""),
-            "fileType": js_str(d.get("fileType") or ""),
-            "uploadedAt": now,
-            "status": "PENDING",
-        }
-        for i, d in enumerate(documents if isinstance(documents, list) else [])
-        if isinstance(d, dict)
-    ]
+    docs = _submitted_documents(user, sub, documents, now)
+    current_ids = {d["id"] for d in docs}
+    replaced = [d for d in sub.get("documents") or [] if d.get("id") not in current_ids]
 
     db_store.update_onboarding_submission(sub["_id"], {
         "status": "SUBMITTED",
@@ -330,6 +410,12 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
         "documents": docs,
         "sectionsData": {**sections, "documentsMeta": {"isFresher": truthy(is_fresher)}},
     })
+
+    # Files the employee replaced or removed move to the deleted documents (HR can still restore them)
+    for d in replaced:
+        db_store.update_document(f"onb_{js_str(d.get('id'))}", {
+            "isDeleted": True, "deletedAt": now, "deletedBy": f"{user.get('firstName')} {user.get('lastName')} (replaced in onboarding)",
+        })
 
     # Show the uploaded documents in Document Management as Pending
     sync_onboarding_docs_to_repository({**sub, "documents": docs}, "PENDING")
@@ -401,7 +487,7 @@ async def create_onboarding_employee(request: Request, actor: dict, body: dict) 
     if salary_errors:
         raise ApiError(400, " ".join(salary_errors), errors=salary_errors)
 
-    from app.routes.employees import login_email  # avoids a circular import
+    from app.routes.employees import login_email, refuse_possible_duplicate  # avoids a circular import
     clean_work = _trim(work_email).lower()
     clean_personal = _trim(personal_email).lower()
     email_errors: list = []
@@ -412,6 +498,7 @@ async def create_onboarding_employee(request: Request, actor: dict, body: dict) 
     code = js_str(employee_code).strip().upper()
     if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
         raise ApiError(409, f"Employee ID {code} is already in use.")
+    refuse_possible_duplicate({**body, "personalEmail": clean_personal})
 
     reporting_manager_name = "General Assignment"
     if reporting_manager_id:
@@ -510,6 +597,9 @@ async def resend_invite(employee_id: str, request: Request, actor: dict = Depend
     emp = db_store.get_employee_by_id(employee_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
+    from app.routes.employees import DELETED_STATUSES  # avoids a circular import
+    if emp.get("status") in DELETED_STATUSES:
+        raise ApiError(400, "This employee was deleted. Restore them in the Employee Directory before sending an invite.")
     user = db_store.find_user_by_id(emp.get("userId"))
     if not user:
         raise ApiError(404, "User account not found.")
@@ -521,8 +611,12 @@ async def resend_invite(employee_id: str, request: Request, actor: dict = Depend
 
 @router.get("/onboarding/queue")
 async def onboarding_queue(_: dict = Depends(require_read("self_onboarding"))):
+    from app.routes.employees import DELETED_STATUSES  # avoids a circular import
     submissions = []
     for sub in db_store.get_onboarding_submissions():
+        emp = db_store.employees.get(sub.get("employeeId") or "")
+        if emp and emp.get("status") in DELETED_STATUSES:
+            continue  # deleted in the directory; back in the queue when restored
         u = db_store.users.get(sub.get("userId"))
         invite_pending = (u or {}).get("passwordPending") is True
         tok = invite_store.get_pending_setup_token_for_user(sub.get("userId")) if invite_pending else None
@@ -548,6 +642,19 @@ async def onboarding_submission(sub_id: str, _: dict = Depends(require_read("sel
     if not sub:
         raise ApiError(404, "Onboarding submission not found.")
     return {"submission": sub}
+
+
+@router.get("/onboarding/submissions/{sub_id}/documents/{doc_id}/file")
+async def onboarding_document_file(sub_id: str, doc_id: str, _: dict = Depends(require_read("self_onboarding"))):
+    sub = db_store.get_onboarding_submission_by_id(sub_id)
+    doc = next((d for d in (sub or {}).get("documents") or [] if d.get("id") == doc_id), None)
+    if not doc:
+        raise ApiError(404, "Document not found.")
+    stored = doc.get("storedFileName")
+    response = await stored_file_response(DOCUMENTS, stored, doc.get("fileName"), inline=True) if stored else None
+    if not response:
+        raise ApiError(404, "This file was not saved when it was submitted. Please ask the employee to upload it again.")
+    return response
 
 
 @router.post("/onboarding/submissions/{sub_id}/verify")

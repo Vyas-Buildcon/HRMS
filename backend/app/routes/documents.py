@@ -217,6 +217,8 @@ async def download_document(doc_id: str, user: dict = Depends(require_auth)):
         response = await stored_file_response(DOCUMENTS, stored, doc.get("fileName"))
         if response:
             return response
+    if doc.get("onboardingDocId"):
+        raise ApiError(404, "This file was not saved when it was submitted. Please ask the employee to upload it again.")
 
     content = (
         "%PDF-1.4\n% vetan.ai HRMS Enterprise Compliance Document Vault\n"

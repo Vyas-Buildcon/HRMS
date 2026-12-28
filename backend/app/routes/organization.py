@@ -34,7 +34,7 @@ def _subdept_id(dept_id: str, name: str) -> str:
 
 @router.get("/departments")
 async def list_departments(_: dict = Depends(require_auth)):
-    employees = list(db_store.employees.values())
+    employees = db_store.current_employees()
     out = []
     for d in db_store.departments.values():
         name = (d.get("name") or "").lower()
@@ -83,7 +83,7 @@ async def create_department(request: Request, user: dict = Depends(require_org_w
 
 @router.get("/subdepartments")
 async def list_subdepartments(_: dict = Depends(require_auth)):
-    employees = list(db_store.employees.values())
+    employees = db_store.current_employees()
     out = []
     for dept in db_store.departments.values():
         for sub_name in dept.get("subdepartments") or []:
@@ -155,7 +155,7 @@ async def create_subdepartment(request: Request, user: dict = Depends(require_or
 
 @router.get("/designations")
 async def list_designations(_: dict = Depends(require_auth)):
-    employees = list(db_store.employees.values())
+    employees = db_store.current_employees()
     return {
         "designations": [
             {**d, "memberCount": sum(1 for e in employees if e.get("designation") == d.get("title"))}
@@ -266,7 +266,7 @@ async def create_location(request: Request, user: dict = Depends(require_org_wri
 
 @router.get("/grades")
 async def list_grades(_: dict = Depends(require_auth)):
-    employees = list(db_store.employees.values())
+    employees = db_store.current_employees()
     grades = sorted(db_store.grades.values(), key=lambda g: (g.get("rank") or 0, g.get("code") or ""))
     return {"grades": [{**g, "memberCount": sum(1 for e in employees if (e.get("grade") or "").upper() == g.get("code"))} for g in grades]}
 
@@ -308,7 +308,7 @@ async def create_grade(request: Request, user: dict = Depends(require_org_write)
 async def hierarchy(user: dict = Depends(require_auth)):
     if user.get("role") == "EMPLOYEE":
         raise ApiError(403, "The organisation chart is not available for your role.")
-    employees = list(db_store.employees.values())
+    employees = db_store.current_employees()
     ids = {e["_id"] for e in employees}
 
     def has_manager(e: dict) -> bool:

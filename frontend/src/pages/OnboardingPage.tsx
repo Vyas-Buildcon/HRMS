@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { SALUTATIONS } from '../types/employee';
-import { request } from '../services/api';
+import { api, ApiError, request } from '../services/api';
 import {
   CheckCircle,
   ChevronRight,
@@ -29,6 +29,7 @@ import {
   IncomeTaxDetails,
   InsuranceNomineeDetails,
   PfEsiDetails,
+  UploadedDocMeta,
   WorkExperience,
   YesNo,
   emptyBanking,
@@ -120,7 +121,7 @@ const DOC_CONFIG: DocConfig[] = [
   { key: 'masters', label: "Master's Degree / Marksheet", category: 'EDUCATION', optional: true },
 ];
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_BYTES = 4 * 1024 * 1024; // same limit as the server
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 
 // ---- Validation helpers -----------------------------------------------------
@@ -307,6 +308,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
   const [insurance, setInsurance] = useState<InsuranceNomineeDetails>(emptyInsurance);
   const [experience, setExperience] = useState<ExperienceEducationDetails>(emptyExperienceEducation);
   const [docs, setDocs] = useState<DocsState>(emptyDocs);
+  const [uploading, setUploading] = useState<Partial<Record<DocKey, boolean>>>({});
+  const isUploading = Object.values(uploading).some(Boolean);
   const [isFresher, setIsFresher] = useState(false);
 
   // Load saved draft + HR-provided employment details
@@ -327,6 +330,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         }
         if (typeof res.currentStep === 'number') {
           setCurrentStep(Math.min(TOTAL_STEPS, Math.max(1, res.currentStep)));
+        }
+
+        // Documents of an earlier submission stay attached unless the employee replaces them
+        if (Array.isArray(res.documents) && res.documents.length > 0) {
+          const saved: DocsState = { ...emptyDocs };
+          res.documents.forEach((d: any) => {
+            const cfg = DOC_CONFIG.find((c) => c.label === d.documentName);
+            if (!cfg) return;
+            saved[cfg.key] = [
+              ...saved[cfg.key],
+              { id: d.id, fileName: d.fileName, fileSize: d.fileSize, fileType: d.fileType, fileMissing: !d.hasFile },
+            ];
+          });
+          setDocs(saved);
         }
 
         const draft = res.draft || {};
@@ -532,20 +549,31 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
     }));
   };
 
-  const handleFilesSelected = (cfg: DocConfig, fileList: FileList | null) => {
+  const handleFilesSelected = async (cfg: DocConfig, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const accepted: { fileName: string; fileSize: number; fileType: string }[] = [];
+    const accepted: UploadedDocMeta[] = [];
     let problem = '';
 
-    Array.from(fileList).forEach((f) => {
+    const selected = Array.from(fileList); // copied: the input is cleared while files upload
+    setUploading((prev) => ({ ...prev, [cfg.key]: true }));
+    for (const f of selected) {
       if (!ALLOWED_FILE_TYPES.includes(f.type)) {
         problem = `${f.name}: only PDF, JPG or PNG files are allowed.`;
       } else if (f.size > MAX_FILE_BYTES) {
-        problem = `${f.name}: file is larger than 5 MB.`;
+        problem = `${f.name}: file is larger than 4 MB.`;
       } else {
-        accepted.push({ fileName: f.name, fileSize: f.size, fileType: f.type });
+        try {
+          const form = new FormData();
+          form.append('file', f);
+          const res = await api.upload<{ uploadToken: string }>('/onboarding/documents', form);
+          accepted.push({ fileName: f.name, fileSize: formatBytes(f.size), fileType: f.type, uploadToken: res.uploadToken });
+        } catch (err) {
+          console.error('Failed to upload onboarding document:', err);
+          problem = err instanceof ApiError ? err.message : `${f.name}: upload failed. Please try again.`;
+        }
       }
-    });
+    }
+    setUploading((prev) => ({ ...prev, [cfg.key]: false }));
 
     setDocs((prev) => ({
       ...prev,
@@ -700,7 +728,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
       }
       case 9: {
         DOC_CONFIG.forEach((cfg) => {
-          if (cfg.optional || (cfg.optionalForFresher && isFresher)) return;
+          if (cfg.optionalForFresher && isFresher) return;
+          if (docs[cfg.key].some((f) => f.fileMissing)) {
+            e[`doc.${cfg.key}`] = 'This file was not saved earlier. Please upload it again.';
+            return;
+          }
+          if (cfg.optional) return;
           const required = cfg.minFiles ?? 1;
           if (docs[cfg.key].length < required) {
             e[`doc.${cfg.key}`] =
@@ -799,9 +832,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         key: cfg.key,
         documentName: cfg.label,
         category: cfg.category,
-        fileName: f.fileName,
-        fileSize: formatBytes(f.fileSize),
-        fileType: f.fileType,
+        id: f.id,
+        uploadToken: f.uploadToken,
       }))
     );
 
@@ -843,6 +875,17 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
   };
 
   const handleResubmitCorrections = async () => {
+    // Documents HR sent back must be complete before they go to HR again
+    if (currentStep === TOTAL_STEPS || sectionReviews.documents?.status === 'NEEDS_CORRECTION') {
+      const found = validateStep(TOTAL_STEPS);
+      if (Object.keys(found).length > 0) {
+        setErrors(found);
+        setServerError('Please upload the documents marked in Section 9 before resubmitting.');
+        setCurrentStep(TOTAL_STEPS);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setServerError(null);
     try {
@@ -1776,7 +1819,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
             <div className="space-y-4">
               <SectionHeader
                 title="Section 9 — Documents Upload"
-                subtitle="Upload clear copies. Accepted formats: PDF, JPG, PNG (max 5 MB per file)."
+                subtitle="Upload clear copies. Accepted formats: PDF, JPG, PNG (max 4 MB per file)."
               />
 
               <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -1816,14 +1859,19 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                           {cfg.hint && <p className="text-[11px] text-slate-400 mt-0.5">{cfg.hint}</p>}
                         </div>
                         {!notApplicable && (
-                          <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-slate-500 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+                          <label
+                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-slate-500 text-xs font-semibold text-slate-700 shrink-0 ${
+                              uploading[cfg.key] ? 'opacity-60 cursor-wait' : 'cursor-pointer'
+                            }`}
+                          >
                             <Upload className="w-3.5 h-3.5" />
-                            {files.length > 0 && !cfg.multiple ? 'Replace' : cfg.multiple ? 'Add files' : 'Upload'}
+                            {uploading[cfg.key] ? 'Uploading…' : files.length > 0 && !cfg.multiple ? 'Replace' : cfg.multiple ? 'Add files' : 'Upload'}
                             <input
                               type="file"
                               className="hidden"
                               accept=".pdf,.jpg,.jpeg,.png"
                               multiple={cfg.multiple}
+                              disabled={uploading[cfg.key]}
                               onChange={(e) => {
                                 handleFilesSelected(cfg, e.target.files);
                                 e.target.value = '';
@@ -1841,9 +1889,16 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                               className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-1.5"
                             >
                               <span className="flex items-center gap-2 text-xs text-slate-800 min-w-0">
-                                <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                {f.fileMissing ? (
+                                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                ) : (
+                                  <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                )}
                                 <span className="truncate">{f.fileName}</span>
-                                <span className="text-[11px] text-slate-400 font-mono shrink-0">{formatBytes(f.fileSize)}</span>
+                                <span className="text-[11px] text-slate-400 font-mono shrink-0">{f.fileSize}</span>
+                                {f.fileMissing && (
+                                  <span className="text-[11px] text-amber-700 font-medium shrink-0">Please upload again</span>
+                                )}
                               </span>
                               <button
                                 type="button"
@@ -1885,7 +1940,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                 <button
                   type="button"
                   onClick={handleResubmitCorrections}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isUploading}
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-xs cursor-pointer"
                 >
                   <CheckCircle className="w-4 h-4" />
@@ -1896,7 +1951,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
               <button
                 type="button"
                 onClick={handleNextStep}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isUploading}
                 className="flex items-center gap-2 px-6 py-2.5 rounded-lg text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 transition-colors shadow-sm cursor-pointer"
               >
                 {isSubmitting ? (

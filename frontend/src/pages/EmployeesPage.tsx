@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { SalaryFields, emptySalary } from '../components/common/SalaryFields';
 import { useAuth } from '../context/AuthContext';
 import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse, SALUTATIONS, ENDED_STATUSES } from '../types/employee';
-import { canWriteMaster, canViewAllEmployees, apiErrorMessages } from '../utils/access';
+import { canWriteMaster, canViewAllEmployees, apiErrorMessages, addWithDuplicateCheck } from '../utils/access';
 import { Shift } from '../types/attendance';
 import { employeeService } from '../services/employeeService';
 import { attendanceService } from '../services/attendanceService';
@@ -304,7 +304,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     setIsSubmitting(true);
     try {
       const name = `${formData.firstName} ${formData.lastName}`;
-      const created = await employeeService.createEmployee(formData);
+      const created = await addWithDuplicateCheck((extra) => employeeService.createEmployee({ ...formData, ...extra }));
       setIsAddModalOpen(false);
       setNewHireNotice({
         name,

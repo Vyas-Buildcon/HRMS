@@ -60,6 +60,7 @@ export interface OnboardingQueueItem {
     fileName: string;
     fileSize: string;
     fileType: string;
+    storedFileName?: string; // absent when the file itself was never saved
     uploadedAt: string;
     status: 'PENDING' | 'VERIFIED' | 'REJECTED';
     remarks?: string;

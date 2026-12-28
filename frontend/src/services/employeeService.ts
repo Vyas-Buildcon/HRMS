@@ -94,7 +94,7 @@ export const employeeService = {
     });
   },
 
-  async createEmployee(data: Partial<Employee> & { basicDa: number | ''; hra: number | '' }): Promise<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }> {
+  async createEmployee(data: Partial<Employee> & { basicDa: number | ''; hra: number | ''; confirmDuplicate?: boolean }): Promise<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }> {
     return request<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }>('/employees', {
       method: 'POST',
       body: JSON.stringify(data),
