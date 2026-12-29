@@ -368,7 +368,7 @@ async def onboarding_upload_document(request: Request, user: dict = Depends(requ
     if not upload.size:
         raise ApiError(400, f'"{upload.filename}" is empty.')
 
-    saved = await save_upload(upload, DOCUMENTS)
+    saved = await save_upload(upload, DOCUMENTS, owner_user_id=user["_id"])
     token = _upload_token(user, {
         "storedFileName": saved["storedFileName"],
         "fileName": saved["originalName"],

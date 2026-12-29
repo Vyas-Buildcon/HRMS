@@ -111,6 +111,16 @@ export const employeeService = {
     });
   },
 
+  /** What deleting this employee would remove, or why it is not possible yet. */
+  async getDeletionSummary(id: string): Promise<{ employeeCode: string; blocker: string | null; counts: Record<string, number>; total: number }> {
+    return request(`/employees/${id}/deletion`);
+  },
+
+  /** Permanently removes the employee and all their data. */
+  async deleteEmployee(id: string, confirmCode: string): Promise<{ success: boolean }> {
+    return request(`/employees/${id}?confirm=${encodeURIComponent(confirmCode)}`, { method: 'DELETE' });
+  },
+
   async setEmployeeStatus(id: string, status: string, isActive?: boolean): Promise<{ success: boolean; employee: Employee }> {
     return request<{ success: boolean; employee: Employee }>(`/employees/${id}/status`, {
       method: 'PATCH',

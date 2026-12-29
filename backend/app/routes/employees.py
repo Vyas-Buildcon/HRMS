@@ -27,6 +27,7 @@ from app.auth.security import has_full_access, require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import EMAIL_RE, SALUTATIONS, audit, invite_address, issue_invite, read_body, read_fields_and_files, unusable_password_hash
 from app.routes.onboarding import ensure_onboarding_submission
+from app.services import employee_deletion
 from app.services.mailer import send_notice_mail
 from app.stores.db_store import db_store
 from app.utils.workflow import notify_user
@@ -41,7 +42,8 @@ AADHAAR_RE = re.compile(r"^[2-9][0-9]{11}$")
 EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
 CREATE_STATUSES = ("PROBATION", "ACTIVE", "PERMANENT", "TEMPORARY")
 INACTIVE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE")
-# "Delete" in the directory saves INACTIVE (TERMINATED before 22 Dec 2026): hidden, login off, history kept, can be restored
+# Hidden but still stored: how "Delete" worked until 29 Dec 2026 (INACTIVE; TERMINATED before 22 Dec). These can be restored
+# or deleted permanently. Delete now removes the employee and their data (DELETE /employees/{id}).
 DELETED_STATUSES = ("INACTIVE", "TERMINATED")
 
 REQUIRED_FIELDS = {
@@ -913,6 +915,37 @@ async def update_employee(emp_id: str, request: Request, user: dict = Depends(re
     if "workEmail" in applied or (is_master and "personalEmail" in applied):
         invite = await _apply_email_change(request, user, before, updated, new_login)
     return {"success": True, "employee": present_employee(user, updated), "changes": changes, "invite": invite, "loginEmail": new_login}
+
+
+def _deletable_employee(emp_id: str, actor: dict) -> dict:
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    if emp["_id"] == actor.get("employeeId") or emp.get("userId") == actor["_id"]:
+        raise ApiError(403, "You cannot delete your own record.")
+    login = db_store.users.get(emp.get("userId") or "")
+    if (login or {}).get("role") in ADMIN_LOGINS and not has_full_access(actor):
+        raise ApiError(403, "Only a Super Admin or an Admin with full access can delete an administrator.")
+    return emp
+
+
+@router.get("/employees/{emp_id}/deletion")
+async def deletion_summary(emp_id: str, actor: dict = Depends(require_master_write)):
+    """What a permanent deletion would remove, shown before HR confirms it."""
+    emp = _deletable_employee(emp_id, actor)
+    return {"employeeCode": emp.get("employeeCode"), "blocker": employee_deletion.blocker(emp), **employee_deletion.summary(emp)}
+
+
+@router.delete("/employees/{emp_id}")
+async def delete_employee(emp_id: str, confirm: str = "", actor: dict = Depends(require_master_write)):
+    """Permanently removes the employee, their login, files and records. `confirm` is their employee ID."""
+    emp = _deletable_employee(emp_id, actor)
+    code = emp.get("employeeCode") or ""
+    if confirm.strip().upper() != code.upper():
+        raise ApiError(400, "Type the employee ID exactly to confirm the deletion.")
+    removed = await employee_deletion.delete_employee_data(emp)
+    audit(actor, "EMPLOYEE_DELETED_PERMANENTLY", "EMPLOYEE", "Employee", emp_id, {"employeeCode": code, "removed": removed})
+    return {"success": True, "removed": removed}
 
 
 @router.patch("/employees/{emp_id}/status")

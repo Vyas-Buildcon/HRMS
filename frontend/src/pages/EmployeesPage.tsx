@@ -105,9 +105,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     phone: '',
     grade: '',
     extension: '',
-    department: 'Engineering & Technology',
+    department: '', // HR chooses; a preset name may not exist in this company
     subdepartment: '',
-    designation: 'Senior Frontend Engineer',
+    designation: '',
     reportingManagerId: '',
     joiningDate: new Date().toISOString().split('T')[0],
     employmentType: 'FULL_TIME' as const,
@@ -206,7 +206,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         subdeptFormData.departmentName ||
         formData.department ||
         departments[0]?.name ||
-        'Engineering & Technology';
+        '';
       const code =
         subdeptFormData.code.trim().toUpperCase() ||
         subdeptFormData.name.trim().slice(0, 4).toUpperCase();
@@ -320,9 +320,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         phone: '',
         grade: '',
         extension: '',
-        department: departments[0]?.name || '',
+        department: '',
         subdepartment: '',
-        designation: designations[0]?.title || '',
+        designation: '',
         reportingManagerId: '',
         joiningDate: new Date().toISOString().split('T')[0],
         employmentType: 'FULL_TIME',
@@ -421,13 +421,24 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     }
   };
 
-  /** Delete hides the employee and switches their login off; payroll and audit history are kept. Restore undoes it. */
+  /** Delete removes the employee and all their data for good. Restore only applies to people hidden by the earlier Delete. */
   const handleStatusChange = async (emp: Employee, choice: 'ACTIVE' | 'DELETE') => {
     const name = `${emp.firstName} ${emp.lastName}`;
-    if (choice === 'DELETE' && !confirm(`Delete ${name}? They disappear from the directory and can no longer sign in. Their payroll and audit history is kept, and you can restore them from the "Deleted" list.`)) return;
     try {
-      if (choice === 'DELETE') await employeeService.setEmployeeStatus(emp._id, 'INACTIVE', false);
-      else await employeeService.setEmployeeStatus(emp._id, 'ACTIVE', true);
+      if (choice === 'DELETE') {
+        const info = await employeeService.getDeletionSummary(emp._id);
+        if (info.blocker) {
+          alert(`${name} cannot be deleted yet. ${info.blocker}`);
+          return;
+        }
+        const records = Object.entries(info.counts).map(([label, n]) => `${n} ${label}`).join(', ');
+        const confirmed = confirm(
+          `Permanently delete ${name}?\n\nTheir profile, login, uploaded files and all their records are removed from the database${records ? ` (${records})` : ''}. This cannot be undone.` +
+            (info.counts.payslips ? '\n\nWARNING: this includes salary history. Keep a copy if you need it for tax or audit.' : '')
+        );
+        if (!confirmed) return;
+        await employeeService.deleteEmployee(emp._id, info.employeeCode);
+      } else await employeeService.setEmployeeStatus(emp._id, 'ACTIVE', true);
       await fetchEmployees();
     } catch (err: any) {
       alert(err.message || 'Error updating status');
@@ -966,12 +977,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                         {isMasterWriter && emp.status !== 'EXITED' && (
                           <select
                             aria-label={`Status of ${emp.firstName} ${emp.lastName}`}
-                            value={ENDED_STATUSES.includes(emp.status) ? 'DELETE' : 'ACTIVE'}
+                            value={ENDED_STATUSES.includes(emp.status) ? 'HIDDEN' : 'ACTIVE'}
                             onChange={(e) => handleStatusChange(emp, e.target.value as 'ACTIVE' | 'DELETE')}
                             className="text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded px-2 py-1 text-slate-700 focus:outline-none cursor-pointer"
                           >
-                            <option value="ACTIVE">Active</option>
-                            <option value="DELETE">Delete</option>
+                            {ENDED_STATUSES.includes(emp.status) && <option value="HIDDEN" disabled>Deleted</option>}
+                            <option value="ACTIVE">{ENDED_STATUSES.includes(emp.status) ? 'Restore' : 'Active'}</option>
+                            <option value="DELETE">{ENDED_STATUSES.includes(emp.status) ? 'Delete permanently' : 'Delete'}</option>
                           </select>
                         )}
                       </div>
@@ -1127,6 +1139,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     </button>
                   </div>
                   <select
+                    required
                     value={formData.department}
                     onChange={(e) => {
                       const newDept = e.target.value;
@@ -1139,12 +1152,13 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     }}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25 bg-white"
                   >
+                    <option value="" disabled>Select department</option>
                     {departments.map((d) => (
                       <option key={d._id} value={d.name}>
                         {d.name}
                       </option>
                     ))}
-                    {!departments.some((d) => d.name === formData.department) && (
+                    {formData.department && !departments.some((d) => d.name === formData.department) && (
                       <option value={formData.department}>{formData.department}</option>
                     )}
                   </select>
@@ -1201,16 +1215,18 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                     </button>
                   </div>
                   <select
+                    required
                     value={formData.designation}
                     onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
                   >
+                    <option value="" disabled>Select designation</option>
                     {designations.map((d) => (
                       <option key={d._id} value={d.title}>
                         {d.title} ({d.level})
                       </option>
                     ))}
-                    {!designations.some((d) => d.title === formData.designation) && (
+                    {formData.designation && !designations.some((d) => d.title === formData.designation) && (
                       <option value={formData.designation}>{formData.designation}</option>
                     )}
                   </select>

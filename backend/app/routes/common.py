@@ -283,7 +283,8 @@ def unique_filename(original: str, lower_ext: bool = False) -> str:
     return f"{now_ms()}_{rand_base36(7)}{ext}"
 
 
-async def save_upload(upload: UploadFile, kind: str, max_bytes: int = MAX_UPLOAD_BYTES, lower_ext: bool = False) -> dict:
+async def save_upload(upload: UploadFile, kind: str, max_bytes: int = MAX_UPLOAD_BYTES, lower_ext: bool = False,
+                      owner_user_id: Optional[str] = None) -> dict:
     """Store an upload (GridFS, or disk locally). Returns {storedFileName, size, originalName, mimeType}.
     Raises ApiError(400) when the file is larger than max_bytes."""
     max_bytes = min(max_bytes, MAX_UPLOAD_BYTES)
@@ -295,7 +296,7 @@ async def save_upload(upload: UploadFile, kind: str, max_bytes: int = MAX_UPLOAD
             raise ApiError(400, f"File too large. The maximum size is {format_bytes(max_bytes)}.")
         chunks.append(chunk)
     mime = upload.content_type or "application/octet-stream"
-    await file_store.save(kind, stored, b"".join(chunks), mime, upload.filename or "")
+    await file_store.save(kind, stored, b"".join(chunks), mime, upload.filename or "", owner_user_id)
     return {
         "storedFileName": stored,
         "size": size,
