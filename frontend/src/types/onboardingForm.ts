@@ -136,8 +136,11 @@ export type DocKey =
 
 export interface UploadedDocMeta {
   fileName: string;
-  fileSize: number; // bytes
+  fileSize: string; // display text, e.g. "1.4 MB"
   fileType: string;
+  uploadToken?: string; // file uploaded now
+  id?: string; // document of an earlier submission
+  fileMissing?: boolean; // earlier submission whose file was never stored
 }
 
 export type DocsState = Record<DocKey, UploadedDocMeta[]>;

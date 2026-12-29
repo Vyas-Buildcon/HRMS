@@ -94,7 +94,7 @@ export const employeeService = {
     });
   },
 
-  async createEmployee(data: Partial<Employee> & { basicDa: number | ''; hra: number | '' }): Promise<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }> {
+  async createEmployee(data: Partial<Employee> & { basicDa: number | ''; hra: number | ''; confirmDuplicate?: boolean }): Promise<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }> {
     return request<{ success: boolean; employee: Employee; loginEmail: string; invite: SentInvite }>('/employees', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -109,6 +109,16 @@ export const employeeService = {
       method: 'PUT',
       body: JSON.stringify(data),
     });
+  },
+
+  /** What deleting this employee would remove, or why it is not possible yet. */
+  async getDeletionSummary(id: string): Promise<{ employeeCode: string; blocker: string | null; counts: Record<string, number>; total: number }> {
+    return request(`/employees/${id}/deletion`);
+  },
+
+  /** Permanently removes the employee and all their data. */
+  async deleteEmployee(id: string, confirmCode: string): Promise<{ success: boolean }> {
+    return request(`/employees/${id}?confirm=${encodeURIComponent(confirmCode)}`, { method: 'DELETE' });
   },
 
   async setEmployeeStatus(id: string, status: string, isActive?: boolean): Promise<{ success: boolean; employee: Employee }> {

@@ -27,6 +27,7 @@ from app.auth.security import has_full_access, require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import EMAIL_RE, SALUTATIONS, audit, invite_address, issue_invite, read_body, read_fields_and_files, unusable_password_hash
 from app.routes.onboarding import ensure_onboarding_submission
+from app.services import employee_deletion
 from app.services.mailer import send_notice_mail
 from app.stores.db_store import db_store
 from app.utils.workflow import notify_user
@@ -41,7 +42,9 @@ AADHAAR_RE = re.compile(r"^[2-9][0-9]{11}$")
 EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
 CREATE_STATUSES = ("PROBATION", "ACTIVE", "PERMANENT", "TEMPORARY")
 INACTIVE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE")
-DELETED_STATUS = "INACTIVE"  # "Delete" in the directory: hidden, login off, history kept, can be restored
+# Hidden but still stored: how "Delete" worked until 29 Dec 2026 (INACTIVE; TERMINATED before 22 Dec). These can be restored
+# or deleted permanently. Delete now removes the employee and their data (DELETE /employees/{id}).
+DELETED_STATUSES = ("INACTIVE", "TERMINATED")
 
 REQUIRED_FIELDS = {
     "firstName": "First name",
@@ -112,7 +115,8 @@ def _find_by_name(items, value: str, key: str = "name") -> Optional[dict]:
 
 
 def _identity_index(exclude_emp_id: Optional[str] = None) -> dict:
-    """Existing e-mails / PANs / Aadhaars, for duplicate checks."""
+    """Existing e-mails / PANs / Aadhaars, for duplicate checks. The PAN / Aadhaar of a deleted employee
+    may be used again (the person was added afresh); their e-mail may not, as their login still exists."""
     emails, pans, aadhaars = set(), set(), set()
     for u in db_store.users.values():
         if u.get("email"):
@@ -122,12 +126,45 @@ def _identity_index(exclude_emp_id: Optional[str] = None) -> dict:
             continue
         if e.get("workEmail"):
             emails.add(e["workEmail"].strip().lower())
+        if e.get("status") in DELETED_STATUSES:
+            continue
         st = e.get("statutory") or {}
         if st.get("panNumber"):
             pans.add(_norm_pan(st["panNumber"]))
         if st.get("aadhaarNumber"):
             aadhaars.add(_norm_aadhaar(st["aadhaarNumber"]))
     return {"emails": emails, "pans": pans, "aadhaars": aadhaars}
+
+
+_TITLES = {"mr", "mrs", "ms", "miss", "dr", "prof"}
+
+
+def _name_key(person: dict) -> frozenset:
+    """The words of a name, so "Mr. Ishan Sherekar" and "ishan  sherekar" are the same person."""
+    words = re.findall(r"[^\W_]+", f"{_text(person.get('firstName'))} {_text(person.get('lastName'))}".lower())
+    return frozenset(w for w in words if w not in _TITLES)
+
+
+def _phone_key(person: dict) -> str:
+    return re.sub(r"\D", "", _text(person.get("phone")))[-10:]
+
+
+def _same_person(a: dict, b: dict) -> list:
+    """What two people have in common: any of "name", "mobile number", "personal email"."""
+    keys = (("name", _name_key), ("mobile number", _phone_key), ("personal email", lambda p: _text(p.get("personalEmail")).lower()))
+    return [label for label, key in keys if key(a) and key(a) == key(b)]
+
+
+def refuse_possible_duplicate(body: dict) -> None:
+    """Stops the same person being added twice. Two people can share a name or a phone, so HR may
+    confirm and add them anyway (confirmDuplicate)."""
+    if body.get("confirmDuplicate") is True:
+        return
+    found = [(e, same) for e in db_store.current_employees() if (same := _same_person(body, e))]
+    if found:
+        listed = "; ".join(f"{e.get('firstName')} {e.get('lastName')} ({e.get('employeeCode')}, same {' and '.join(same)})" for e, same in found[:3])
+        raise ApiError(409, f"This person may already be an employee: {listed}. To correct a wrong email, use Edit emails in the Onboarding Queue instead of adding them again.",
+                       code="POSSIBLE_DUPLICATE")
 
 
 def emails_in_use(exclude_emp: Optional[dict] = None) -> set:
@@ -613,6 +650,7 @@ async def create_employee(request: Request, actor: dict = Depends(require_master
     clean, errors = _validate_new(body, _identity_index())
     if errors:
         raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the highlighted fields.", errors=errors)
+    refuse_possible_duplicate({**clean, "confirmDuplicate": body.get("confirmDuplicate")})
 
     new_user, new_emp, sub = _create_records(actor, clean)
     audit(actor, "EMPLOYEE_CREATED", "EMPLOYEE", "Employee", new_emp["_id"], {
@@ -680,10 +718,19 @@ async def bulk_import(request: Request, actor: dict = Depends(require_master_wri
     send_invites = _text(fields.get("sendInvites") or "true").lower() in ("1", "true", "yes")
 
     index = _identity_index()
+    people = db_store.current_employees()
     results, valid = [], []
     for i, row in enumerate(rows):
         row_no = i + 2  # row 1 is the header
         clean, errors = _validate_new(row, index)
+        if not errors:
+            # A shared name or phone alone is allowed; two matches mean the same person
+            known = next((p for p in people if len(_same_person(clean, p)) >= 2), None)
+            if known:
+                errors.append(f"This person is already an employee ({known['employeeCode']})." if known.get("employeeCode")
+                              else "This person is already in an earlier row of this file.")
+            else:
+                people.append(clean)
         name = f"{row.get('firstName', '')} {row.get('lastName', '')}".strip()
         if errors:
             results.append({"row": row_no, "name": name, "workEmail": row.get("workEmail") or row.get("personalEmail"), "status": "FAILED", "errors": errors})
@@ -870,6 +917,37 @@ async def update_employee(emp_id: str, request: Request, user: dict = Depends(re
     return {"success": True, "employee": present_employee(user, updated), "changes": changes, "invite": invite, "loginEmail": new_login}
 
 
+def _deletable_employee(emp_id: str, actor: dict) -> dict:
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    if emp["_id"] == actor.get("employeeId") or emp.get("userId") == actor["_id"]:
+        raise ApiError(403, "You cannot delete your own record.")
+    login = db_store.users.get(emp.get("userId") or "")
+    if (login or {}).get("role") in ADMIN_LOGINS and not has_full_access(actor):
+        raise ApiError(403, "Only a Super Admin or an Admin with full access can delete an administrator.")
+    return emp
+
+
+@router.get("/employees/{emp_id}/deletion")
+async def deletion_summary(emp_id: str, actor: dict = Depends(require_master_write)):
+    """What a permanent deletion would remove, shown before HR confirms it."""
+    emp = _deletable_employee(emp_id, actor)
+    return {"employeeCode": emp.get("employeeCode"), "blocker": employee_deletion.blocker(emp), **employee_deletion.summary(emp)}
+
+
+@router.delete("/employees/{emp_id}")
+async def delete_employee(emp_id: str, confirm: str = "", actor: dict = Depends(require_master_write)):
+    """Permanently removes the employee, their login, files and records. `confirm` is their employee ID."""
+    emp = _deletable_employee(emp_id, actor)
+    code = emp.get("employeeCode") or ""
+    if confirm.strip().upper() != code.upper():
+        raise ApiError(400, "Type the employee ID exactly to confirm the deletion.")
+    removed = await employee_deletion.delete_employee_data(emp)
+    audit(actor, "EMPLOYEE_DELETED_PERMANENTLY", "EMPLOYEE", "Employee", emp_id, {"employeeCode": code, "removed": removed})
+    return {"success": True, "removed": removed}
+
+
 @router.patch("/employees/{emp_id}/status")
 async def update_employee_status(emp_id: str, request: Request, admin: dict = Depends(require_master_write)):
     body = await read_body(request)
@@ -885,6 +963,12 @@ async def update_employee_status(emp_id: str, request: Request, admin: dict = De
     old_status = emp.get("status")
     if old_status == "EXITED" and status and status not in INACTIVE_STATUSES:
         raise ApiError(400, "This employee left through the exit process and cannot be restored here.")
+    if old_status in DELETED_STATUSES and status and status not in INACTIVE_STATUSES:
+        # While deleted, their PAN / Aadhaar may have been registered again on a new profile
+        st = emp.get("statutory") or {}
+        index = _identity_index(exclude_emp_id=emp_id)
+        if _norm_pan(st.get("panNumber")) in index["pans"] or _norm_aadhaar(st.get("aadhaarNumber")) in index["aadhaars"]:
+            raise ApiError(409, "This employee cannot be restored: their PAN or Aadhaar is now registered to another employee profile.")
     user_before = db_store.find_user_by_id(emp.get("userId")) if emp.get("userId") else None
     updated = db_store.update_employee(emp_id, {"status": status or old_status})
     if isinstance(is_active, bool) and emp.get("userId"):

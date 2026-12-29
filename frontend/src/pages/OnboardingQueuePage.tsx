@@ -3,6 +3,7 @@ import { SalaryFields, emptySalary } from '../components/common/SalaryFields';
 import { useAuth } from '../context/AuthContext';
 import { onboardingQueueService } from '../services/onboardingQueueService';
 import { employeeService } from '../services/employeeService';
+import { openApiFile } from '../components/common/ui';
 import { apiErrorMessages, canWrite, canWriteMaster } from '../utils/access';
 import { OnboardingQueueItem, OnboardingQueueStats, SectionReview } from '../types/onboardingQueue';
 import {
@@ -1217,6 +1218,20 @@ const ProfileDossier: React.FC<{
   const showProfile = activeTab === 'all' || activeTab === 'profile';
   const showDocuments = activeTab === 'all' || activeTab === 'documents';
 
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
+  const viewDocument = async (docId: string) => {
+    setOpeningDocId(docId);
+    setDocError(null);
+    try {
+      await openApiFile(`/onboarding/submissions/${sub._id}/documents/${encodeURIComponent(docId)}/file`);
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Could not open the file.');
+    } finally {
+      setOpeningDocId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {showProfile && (
@@ -1458,6 +1473,9 @@ const ProfileDossier: React.FC<{
           isLoading={loadingKey === 'documents'}
         >
           <div className="col-span-2 space-y-2.5">
+            {docError && (
+              <p className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-700 font-medium">{docError}</p>
+            )}
             {sub.documents && sub.documents.length > 0 ? (
               sub.documents.map((doc, idx) => (
                 <div
@@ -1483,6 +1501,20 @@ const ProfileDossier: React.FC<{
                     </div>
                   </div>
 
+                  <div className="flex items-center gap-2.5 shrink-0">
+                  {doc.storedFileName ? (
+                    <button
+                      type="button"
+                      onClick={() => viewDocument(doc.id)}
+                      disabled={openingDocId === doc.id}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-slate-500 text-xs font-semibold text-slate-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {openingDocId === doc.id ? 'Opening…' : 'View'}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] font-medium text-amber-700">File not saved. Request re-upload</span>
+                  )}
                   <span
                     className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
                       doc.status === 'VERIFIED'
@@ -1494,6 +1526,7 @@ const ProfileDossier: React.FC<{
                   >
                     {doc.status}
                   </span>
+                  </div>
                 </div>
               ))
             ) : (

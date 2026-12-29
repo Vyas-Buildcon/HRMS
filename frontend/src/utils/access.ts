@@ -32,6 +32,16 @@ export const canWriteMaster = (role: string | undefined) => !!role && MASTER_WRI
 export const isReadOnlyRole = (role: string | undefined) => role === 'AUDITORS';
 export const canViewAllEmployees = (role: string | undefined) => !!role && VIEW_ALL_EMPLOYEE_ROLES.includes(role);
 
+/** Adds an employee; when the server finds someone who looks like the same person, asks before adding them anyway. */
+export const addWithDuplicateCheck = async <T>(send: (extra: { confirmDuplicate?: boolean }) => Promise<T>): Promise<T> => {
+  try {
+    return await send({});
+  } catch (err: any) {
+    if (err?.data?.code !== 'POSSIBLE_DUPLICATE' || !confirm(`${err.message}\n\nAdd as a separate employee anyway?`)) throw err;
+    return send({ confirmDuplicate: true });
+  }
+};
+
 /** Readable message from an API error, including the per-field list the backend sends as `errors`. */
 export const apiErrorMessages = (err: any, fallback = 'Something went wrong.'): string[] => {
   const list = err?.data?.errors;

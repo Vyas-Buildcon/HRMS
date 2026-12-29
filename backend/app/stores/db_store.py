@@ -245,6 +245,10 @@ class DbStore:
         self.users[user_id] = new_user
         return new_user
 
+    def current_employees(self) -> list:
+        """Everyone who still works here: not deleted, terminated or exited."""
+        return [e for e in self.employees.values() if e.get("status") not in ("TERMINATED", "EXITED", "INACTIVE")]
+
     def create_employee(self, emp: dict) -> dict:
         emp_id = f"emp_{now_ms()}_{rand_int(1000)}"
         new_emp = merge({}, emp)
